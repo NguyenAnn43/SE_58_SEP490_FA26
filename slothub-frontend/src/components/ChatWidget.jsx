@@ -6,6 +6,7 @@ import { AuthContext } from '../context/AuthContext';
 import { useLocale } from '../context/LocaleContext';
 import ChatOrderPanel, { draftInputOf } from './ChatOrderPanel';
 import FoodDetailModal from './FoodDetailModal';
+import VoiceChatControls from './VoiceChatControls';
 
 /** Báo cho trang Home cập nhật icon giỏ hàng (giỏ được đồng bộ khi xác nhận đơn từ chatbot) */
 export const CART_UPDATED_EVENT = 'slothub:cart-updated';
@@ -378,7 +379,15 @@ const ChatWidget = () => {
                 </button>
               ))}
             </div>
-            <div className="relative flex items-center">
+            <div className="flex items-center gap-1.5">
+            <VoiceChatControls
+              messages={messages}
+              locale={locale}
+              disabled={isLoading || placing}
+              onInterim={setInputText}
+              onTranscript={(text) => handleSendMessage(text)}
+            />
+            <div className="relative flex items-center flex-1 min-w-0">
               <input
                 type="text"
                 value={inputText}
@@ -395,6 +404,7 @@ const ChatWidget = () => {
               >
                 <Send size={18} className="ml-0.5" />
               </button>
+            </div>
             </div>
           </div>
         </div>

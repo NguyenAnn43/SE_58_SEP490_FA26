@@ -109,6 +109,8 @@ app.use('/api/tts', ttsRoutes);
 app.use('/api/forum', forumRoutes);
 app.use('/api/favorites', require('./routes/favoriteRoutes'));
 app.use('/api/meal-plans', require('./routes/mealPlanRoutes'));
+app.use('/api/voice', require('./routes/voiceRoutes'));
+app.use('/api/image-search', require('./routes/imageSearchRoutes'));
 
 // ==========================================
 // 4. CHẠY SERVER

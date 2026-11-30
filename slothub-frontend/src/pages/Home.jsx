@@ -9,6 +9,7 @@ import Footer from '../components/Footer';
 import FoodCard from '../components/FoodCard';
 import PriceTag, { hasDiscount } from '../components/PriceTag';
 import FoodDetailModal from '../components/FoodDetailModal';
+import ImageSearchButton from '../components/ImageSearchButton';
 import { CART_UPDATED_EVENT } from '../components/ChatWidget';
 import PickupSlotFilter from '../components/PickupSlotFilter';
 import VendorStallFilter from '../components/VendorStallFilter';
@@ -411,8 +412,9 @@ const Home = () => {
           </div>
           <input 
             type="text" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder={t('nav.searchPlaceholder')} 
-            className="w-full bg-gray-100/80 border-2 border-transparent rounded-full py-3.5 pl-12 pr-12 focus:bg-white focus:border-[#F27124] focus:ring-4 focus:ring-orange-500/10 outline-none transition-all duration-300 text-sm font-semibold shadow-inner"
+            className="w-full bg-gray-100/80 border-2 border-transparent rounded-full py-3.5 pl-12 pr-20 focus:bg-white focus:border-[#F27124] focus:ring-4 focus:ring-orange-500/10 outline-none transition-all duration-300 text-sm font-semibold shadow-inner"
           />
+          <ImageSearchButton onSearchText={setSearchTerm} className="absolute right-11 top-1/2 -translate-y-1/2" />
           {searchTerm && <button onClick={() => setSearchTerm('')} className="absolute right-4 top-3.5 text-gray-400 hover:text-red-500 transition-colors bg-gray-200 rounded-full p-0.5"><X size={16} /></button>}
         </div>
 
@@ -582,8 +584,9 @@ const Home = () => {
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder={t('nav.searchPlaceholderShort')}
-            className="w-full bg-white border border-gray-200 rounded-2xl py-3 pl-12 pr-10 text-sm font-semibold shadow-sm focus:border-[#F27124] focus:ring-2 focus:ring-orange-500/20 outline-none"
+            className="w-full bg-white border border-gray-200 rounded-2xl py-3 pl-12 pr-20 text-sm font-semibold shadow-sm focus:border-[#F27124] focus:ring-2 focus:ring-orange-500/20 outline-none"
           />
+          <ImageSearchButton onSearchText={setSearchTerm} className="absolute right-10 top-1/2 -translate-y-1/2" />
           {searchTerm && (
             <button type="button" onClick={() => setSearchTerm('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">
               <X size={18} />
