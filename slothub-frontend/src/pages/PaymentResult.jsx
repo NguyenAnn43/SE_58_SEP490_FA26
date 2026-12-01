@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import api from '../api/axios';
 import { CheckCircle2, XCircle, Loader2, ArrowRight } from 'lucide-react';
 import { useLocale } from '../context/LocaleContext';
 import LanguageToggle from '../components/LanguageToggle';
+import { AuthContext } from '../context/AuthContext';
 
 const IS_LOCALHOST = ['localhost', '127.0.0.1'].includes(window.location.hostname);
 
@@ -34,6 +35,10 @@ const PaymentResult = () => {
     const { t } = useLocale();
     const [status, setStatus] = useState('loading');
     const [message, setMessage] = useState('');
+    // Trang này dùng chung cho thanh toán đơn hàng và NẠP VÍ (returnUrl có topup=1)
+    const [isDeposit, setIsDeposit] = useState(false);
+    const [newBalance, setNewBalance] = useState(null);
+    const { fetchBalance } = useContext(AuthContext);
 
     useEffect(() => {
         setMessage(t('paymentResult.processing'));
@@ -57,12 +62,23 @@ const PaymentResult = () => {
         // TÁCH URL ĐỂ KIỂM TRA KHÁCH CÓ BẤM HỦY HAY KHÔNG
         const urlParams = new URLSearchParams(searchParams);
         const isCancelled = urlParams.get('cancel') === 'true' || urlParams.get('vnp_ResponseCode') === '24';
+        const depositHint = urlParams.get('topup') === '1';
+        setIsDeposit(depositHint);
 
         const verifyPayment = async () => {
             try {
                 // Vẫn gửi URL về Backend để xử lý Database
                 // Lưu ý: Route này sếp có thể đổi tên thành /payment/return nếu muốn tổng quát
                 const res = await api.get(`/payment/vnpay_return${searchParams}`);
+
+                if (res.data?.type === 'deposit') {
+                    setIsDeposit(true);
+                    setStatus('success');
+                    setMessage(res.data.message);
+                    setNewBalance(res.data.newBalance ?? null);
+                    fetchBalance?.();
+                    return;
+                }
                 
                 if (isCancelled) {
                     setStatus('failed');
@@ -78,6 +94,11 @@ const PaymentResult = () => {
 
             } catch (error) {
                 setStatus('failed');
+                if (error.response?.data?.type === 'deposit' || depositHint) {
+                    setIsDeposit(true);
+                    setMessage(error.response?.data?.message || 'Nạp tiền chưa thành công.');
+                    return;
+                }
                 // Nếu là lỗi do khách bấm hủy thì báo rõ, còn lỗi mạng/hệ thống thì báo mặc định
                 if (isCancelled) {
                     setMessage('Bạn đã hủy thanh toán giao dịch này.');
@@ -88,6 +109,7 @@ const PaymentResult = () => {
         };
 
         verifyPayment();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [location, t]);
 
     return (
@@ -108,16 +130,28 @@ const PaymentResult = () => {
                         <div className="w-24 h-24 bg-green-50 text-green-500 rounded-full flex items-center justify-center mb-6">
                             <CheckCircle2 size={48} />
                         </div>
-                        <h2 className="text-3xl font-black text-gray-800 mb-2">{t('paymentResult.successTitle')}</h2>
+                        <h2 className="text-3xl font-black text-gray-800 mb-2">{isDeposit ? t('paymentResult.depositSuccessTitle') : t('paymentResult.successTitle')}</h2>
                         <p className="text-gray-500 font-medium mb-8">
-                            {t('paymentResult.successDesc')}
+                            {isDeposit ? message : t('paymentResult.successDesc')}
+                            {isDeposit && newBalance != null && (
+                                <span className="block mt-2 text-gray-800 font-black">{t('paymentResult.newBalance')}: {Number(newBalance).toLocaleString('vi-VN')}đ</span>
+                            )}
                         </p>
+                        {isDeposit ? (
+                            <button
+                                onClick={() => navigate('/')}
+                                className="w-full bg-[#F27124] text-white py-4 rounded-2xl font-black flex items-center justify-center gap-2 shadow-lg shadow-orange-200 hover:bg-[#D95F1B] transition-colors"
+                            >
+                                {t('paymentResult.backHome')} <ArrowRight size={20} />
+                            </button>
+                        ) : (
                         <button 
                             onClick={() => navigate('/orders')}
                             className="w-full bg-[#F27124] text-white py-4 rounded-2xl font-black flex items-center justify-center gap-2 shadow-lg shadow-orange-200 hover:bg-[#D95F1B] transition-colors"
                         >
                             {t('paymentResult.viewPickup')} <ArrowRight size={20} />
                         </button>
+                        )}
                     </>
                 )}
 
@@ -126,15 +160,15 @@ const PaymentResult = () => {
                         <div className="w-24 h-24 bg-red-50 text-red-500 rounded-full flex items-center justify-center mb-6">
                             <XCircle size={48} />
                         </div>
-                        <h2 className="text-3xl font-black text-gray-800 mb-2">{t('paymentResult.failTitle')}</h2>
+                        <h2 className="text-3xl font-black text-gray-800 mb-2">{isDeposit ? t('paymentResult.depositFailTitle') : t('paymentResult.failTitle')}</h2>
                         <p className="text-gray-500 font-medium mb-8">
-                            {message}<br/><span className="text-sm mt-1 inline-block">{t('paymentResult.failHint')}</span>
+                            {message}{!isDeposit && <><br/><span className="text-sm mt-1 inline-block">{t('paymentResult.failHint')}</span></>}
                         </p>
                         <button 
-                            onClick={() => navigate('/checkout')}
+                            onClick={() => navigate(isDeposit ? '/' : '/checkout')}
                             className="w-full bg-gray-100 text-gray-700 hover:bg-gray-200 py-4 rounded-2xl font-black flex items-center justify-center gap-2 transition-colors"
                         >
-                            {t('paymentResult.backCheckout')}
+                            {isDeposit ? t('paymentResult.backHome') : t('paymentResult.backCheckout')}
                         </button>
                     </>
                 )}

@@ -2,10 +2,9 @@ import React, { useState, useEffect, useContext, useMemo } from 'react';
 import api from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import { useLocale } from '../context/LocaleContext';
-import { buildVietQrUrl } from '../utils/vietqr';
 import { 
   Wallet, ArrowDownToLine, ArrowUpFromLine, 
-  Clock, CheckCircle2, XCircle, Loader2, ReceiptText, QrCode, Building, ShieldCheck, X, ArrowLeft
+  Clock, CheckCircle2, XCircle, Loader2, ReceiptText, QrCode, Building, ShieldCheck, X, ArrowLeft, Zap
 } from 'lucide-react';
 
 const WalletWidget = ({ isOpen, onClose }) => {
@@ -19,13 +18,11 @@ const WalletWidget = ({ isOpen, onClose }) => {
   const [view, setView] = useState('MAIN'); 
   const [amount, setAmount] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [adminBank, setAdminBank] = useState(null);
 
   useEffect(() => {
     if (isOpen && user) {
       fetchTransactions();
       fetchBalance(); // 🌟 GỌI LẤY TIỀN KHI MỞ VÍ
-      fetchAdminBank();
       setView('MAIN'); // Reset về màn hình chính mỗi khi mở lại ví
       setAmount('');
     }
@@ -33,31 +30,7 @@ const WalletWidget = ({ isOpen, onClose }) => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
-  useEffect(() => {
-    if (isOpen && view === 'DEPOSIT') fetchAdminBank();
-  }, [isOpen, view]);
-
-  const fetchAdminBank = async () => {
-    try {
-      const res = await api.get('/admin/bank-info');
-      setAdminBank(res.data);
-    } catch (err) {
-      console.error("Lỗi lấy thông tin Quỹ:", err);
-      setAdminBank(null);
-    }
-  };
-
-  const depositQrUrl = useMemo(() => {
-    if (!adminBank?.accountNumber) return null;
-    const numAmount = Number(amount);
-    return buildVietQrUrl({
-      bankName: adminBank.bankName,
-      accountNumber: adminBank.accountNumber,
-      accountName: adminBank.accountName,
-      amount: numAmount >= 10000 ? numAmount : undefined,
-      addInfo: user?.email ? `${user.email} nap tien SlotHub` : 'Nap tien SlotHub',
-    });
-  }, [adminBank, amount, user?.email]);
+  const QUICK_AMOUNTS = useMemo(() => [50000, 100000, 200000, 500000], []);
 
   const fetchTransactions = async () => {
     try {
@@ -81,8 +54,19 @@ const WalletWidget = ({ isOpen, onClose }) => {
       if (!user?.bankAccount?.accountNumber) return alert(t('wallet.needBank'));
     }
 
-    if (view === 'DEPOSIT' && (!adminBank || !adminBank.accountNumber)) {
-        return alert(t('wallet.noAdminBank'));
+    // NẠP TIỀN: qua payOS — thanh toán xong tiền tự vào ví, không cần admin duyệt
+    if (view === 'DEPOSIT') {
+      if (Number(amount) > 10000000) return alert(t('wallet.depositRange'));
+      setIsSubmitting(true);
+      try {
+        const origin = (window.location.origin + window.location.pathname).replace(/\/$/, '');
+        const res = await api.post('/payment/create_deposit_link', { amount: Number(amount), origin });
+        window.location.href = res.data.paymentUrl;
+      } catch (err) {
+        alert(err.response?.data?.message || t('wallet.depositLinkFail'));
+        setIsSubmitting(false);
+      }
+      return;
     }
 
     setIsSubmitting(true);
@@ -103,7 +87,10 @@ const WalletWidget = ({ isOpen, onClose }) => {
     }
   };
 
-  const renderStatus = (status) => {
+  const renderStatus = (status, tx) => {
+    if (status === 'PENDING' && tx?.type === 'DEPOSIT' && tx?.paymentMethod === 'PAYOS') {
+      return <span className="flex items-center gap-1 text-orange-500 bg-orange-50 px-2 py-0.5 rounded-md text-[10px] font-bold"><Clock size={10} /> {t('wallet.awaitingPayment')}</span>;
+    }
     switch (status) {
       case 'PENDING': return <span className="flex items-center gap-1 text-orange-500 bg-orange-50 px-2 py-0.5 rounded-md text-[10px] font-bold"><Clock size={10} /> Chờ duyệt</span>;
       case 'SUCCESS': return <span className="flex items-center gap-1 text-green-600 bg-green-50 px-2 py-0.5 rounded-md text-[10px] font-bold"><CheckCircle2 size={10} /> Thành công</span>;
@@ -191,7 +178,7 @@ const WalletWidget = ({ isOpen, onClose }) => {
                         <span className={`font-black text-sm ${tx.type === 'DEPOSIT' ? 'text-green-600' : 'text-gray-800'}`}>
                           {tx.type === 'DEPOSIT' ? '+' : '-'}{tx.amount.toLocaleString()}đ
                         </span>
-                        {renderStatus(tx.status)}
+                        {renderStatus(tx.status, tx)}
                       </div>
                     </div>
                   ))}
@@ -213,23 +200,23 @@ const WalletWidget = ({ isOpen, onClose }) => {
                   <div className={`h-1 mt-4 w-12 rounded-full transition-all duration-300 ${amount ? (view === 'DEPOSIT' ? 'bg-green-500 w-full' : 'bg-[#F27124] w-full') : 'bg-gray-200'}`}></div>
                 </div>
 
-                {view === 'DEPOSIT' && adminBank?.accountNumber && (
-                    <div className="mb-6 flex flex-col items-center bg-blue-50/50 p-5 rounded-3xl border border-blue-100/50">
-                        <div className="bg-white p-2 rounded-2xl shadow-sm mb-3">
-                          <img src={depositQrUrl} alt="QR nạp tiền Admin" className="w-40 h-40 object-contain rounded-xl" onError={(e) => { e.target.onerror = null; e.target.src = 'https://via.placeholder.com/160?text=Kiem+tra+ma+NH'; }} />
+                {view === 'DEPOSIT' && (
+                    <div className="mb-6">
+                        <div className="grid grid-cols-4 gap-2 mb-4">
+                          {QUICK_AMOUNTS.map((v) => (
+                            <button key={v} type="button" onClick={() => setAmount(String(v))}
+                              className={`py-2 rounded-xl text-xs font-black border transition-colors ${Number(amount) === v ? 'bg-green-500 text-white border-green-500' : 'bg-white text-gray-700 border-gray-200 hover:border-green-400'}`}>
+                              {v / 1000}k
+                            </button>
+                          ))}
                         </div>
-                        <p className="text-[10px] text-gray-600 text-center mb-1">{adminBank.accountName}</p>
-                        <p className="text-xs font-bold text-blue-600 flex items-center gap-1.5 text-center leading-relaxed justify-center">
-                          <QrCode size={14}/>
-                          {Number(amount) >= 10000 ? 'Quét mã, chuyển khoản, bấm「Tôi đã chuyển khoản」' : 'Nhập ≥ 10.000đ để QR gắn đúng số tiền'}
-                        </p>
-                    </div>
-                )}
-
-                {view === 'DEPOSIT' && (!adminBank || !adminBank.accountNumber) && (
-                    <div className="mb-5 p-4 bg-red-50 border border-red-100 rounded-2xl text-center">
-                        <p className="text-sm font-bold text-red-600">Admin chưa cài đặt STK nhận tiền!</p>
-                        <p className="text-xs text-gray-500 mt-1">Mã NH trong Cài đặt Admin: MB, VCB, TPB...</p>
+                        <div className="flex gap-3 items-start bg-blue-50/50 p-4 rounded-3xl border border-blue-100/50">
+                          <div className="bg-white p-2 rounded-xl shadow-sm text-blue-600 shrink-0"><QrCode size={20} /></div>
+                          <div>
+                            <p className="text-xs font-bold text-blue-700 flex items-center gap-1"><Zap size={12} /> {t('wallet.depositNote')}</p>
+                            <p className="text-[10px] text-gray-500 mt-1">{t('wallet.depositRange')}</p>
+                          </div>
+                        </div>
                     </div>
                 )}
 
@@ -257,8 +244,8 @@ const WalletWidget = ({ isOpen, onClose }) => {
                     </div>
                 )}
 
-                <button type="submit" disabled={isSubmitting || (view === 'WITHDRAW' && !user?.bankAccount?.accountNumber) || (view === 'DEPOSIT' && !adminBank?.accountNumber)} className={`w-full py-4 rounded-2xl font-black text-[15px] flex items-center justify-center gap-2 text-white shadow-lg transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${view === 'DEPOSIT' ? 'bg-green-500 hover:bg-green-600 shadow-green-500/20' : 'bg-gray-900 hover:bg-black shadow-gray-900/20'}`}>
-                  {isSubmitting ? <Loader2 className="animate-spin" size={20} /> : (view === 'DEPOSIT' ? t('wallet.transferred') : t('wallet.confirmWithdraw'))}
+                <button type="submit" disabled={isSubmitting || (view === 'WITHDRAW' && !user?.bankAccount?.accountNumber)} className={`w-full py-4 rounded-2xl font-black text-[15px] flex items-center justify-center gap-2 text-white shadow-lg transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${view === 'DEPOSIT' ? 'bg-green-500 hover:bg-green-600 shadow-green-500/20' : 'bg-gray-900 hover:bg-black shadow-gray-900/20'}`}>
+                  {isSubmitting ? <Loader2 className="animate-spin" size={20} /> : (view === 'DEPOSIT' ? t('wallet.payDeposit') : t('wallet.confirmWithdraw'))}
                 </button>
               </form>
             </div>

@@ -2,11 +2,14 @@ const express = require('express');
 const router = express.Router();
 
 // 🌟 Đã thêm verifyPaymentReturn vào import 🌟
-const { createPaymentLink, payosWebhook, verifyPaymentReturn } = require('../controllers/paymentController');
+const { createPaymentLink, createDepositLink, payosWebhook, verifyPaymentReturn } = require('../controllers/paymentController');
 const { protect } = require('../middlewares/authMiddleware');
 
 // 1. Route tạo link thanh toán (Khách hàng gọi)
 router.post('/create_payment_link', protect, createPaymentLink);
+
+// Nạp ví SlotHub qua payOS — tiền tự vào ví khi payOS xác nhận (không cần admin duyệt)
+router.post('/create_deposit_link', protect, createDepositLink);
 
 // 2. Route hứng Webhook từ PayOS (PayOS tự động gọi qua cổng POST)
 // Lưu ý: Tuyệt đối KHÔNG BỎ hàm protect vào đây nhé, vì server PayOS gọi chứ không phải User
