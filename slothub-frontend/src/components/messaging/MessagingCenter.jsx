@@ -264,8 +264,13 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
         {showNewChat && (mode === 'student' || mode === 'admin') && (
           <div className={`p-3 border-b max-h-48 overflow-y-auto ${isDark ? 'border-[var(--portal-border)] bg-[var(--portal-table-head)]' : 'border-gray-100 bg-gray-50'}`}>
             <p className={`text-xs font-bold mb-2 ${textMuted}`}>
-              {mode === 'admin' ? 'Chọn quầy để nhắn hỗ trợ:' : 'Chọn quầy để chat / report:'}
+              {mode === 'admin' ? 'Chọn quầy để nhắn hỗ trợ:' : 'Chọn quầy bạn đã đặt đơn để chat / report:'}
             </p>
+            {mode === 'student' && vendors.length === 0 && (
+              <p className={`text-xs px-1 py-2 ${textMuted}`}>
+                Bạn chưa đặt đơn ở quầy nào. Đặt món xong là có thể chat với quầy đó.
+              </p>
+            )}
             {vendors.map((v) => (
               <button
                 key={v._id}

@@ -20,11 +20,17 @@ const completedOrder = (sv, vendor) => Order.create({
   status: 'Completed', paymentStatus: 'Paid', paymentMethod: 'wallet',
 });
 
+// Sinh viên phải từng đặt đơn ở quầy mới mở chat được → tạo đơn trước rồi mở chat
+const startChat = async (sv, vendor) => {
+  await completedOrder(sv, vendor);
+  return call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+};
+
 describe('Tin nhắn sinh viên ↔ quầy, quầy ↔ admin', () => {
   test('MSG-01 Sinh viên mở chat với quầy và gửi tin → quầy đọc được', async () => {
     const sv = await makeUser('student');
     const { owner, vendor } = await makeVendor();
-    const start = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+    const start = await startChat(sv, vendor);
     const id = String(start.body.conversation._id);
     expect((await call(msg.sendMessage, { user: sv, params: { id }, body: { body: 'Quầy còn cơm không?' } })).statusCode).toBe(201);
     const read = await call(msg.getMessages, { user: owner, params: { id } });
@@ -33,7 +39,7 @@ describe('Tin nhắn sinh viên ↔ quầy, quầy ↔ admin', () => {
   test('MSG-02 Sinh viên khác / quầy khác không đọc được cuộc trò chuyện', async () => {
     const sv = await makeUser('student');
     const { vendor } = await makeVendor();
-    const start = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+    const start = await startChat(sv, vendor);
     const id = String(start.body.conversation._id);
     expect((await call(msg.getMessages, { user: await makeUser('student'), params: { id } })).statusCode).toBe(403);
     const { owner: otherOwner } = await makeVendor();
@@ -42,8 +48,8 @@ describe('Tin nhắn sinh viên ↔ quầy, quầy ↔ admin', () => {
   test('MSG-03 Mở lại chat với cùng quầy → dùng lại hội thoại cũ', async () => {
     const sv = await makeUser('student');
     const { vendor } = await makeVendor();
-    const a = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
-    const b = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+    const a = await startChat(sv, vendor);
+    const b = await startChat(sv, vendor);
     expect(String(a.body.conversation._id)).toBe(String(b.body.conversation._id));
   });
   test('MSG-04 Chủ quầy nhắn Ban quản lý → admin thấy và trả lời được', async () => {
@@ -59,19 +65,55 @@ describe('Tin nhắn sinh viên ↔ quầy, quầy ↔ admin', () => {
   test('MSG-05 Tin nhắn rỗng → không gửi', async () => {
     const sv = await makeUser('student');
     const { vendor } = await makeVendor();
-    const start = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+    const start = await startChat(sv, vendor);
     const res = await call(msg.sendMessage, { user: sv, params: { id: String(start.body.conversation._id) }, body: { body: '   ' } });
     expect(res.statusCode).toBe(400);
   });
   test('MSG-06 Đọc tin → số tin chưa đọc về 0', async () => {
     const sv = await makeUser('student');
     const { owner, vendor } = await makeVendor();
-    const start = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+    const start = await startChat(sv, vendor);
     const id = String(start.body.conversation._id);
     await call(msg.sendMessage, { user: sv, params: { id }, body: { body: 'Alo' } });
     expect((await call(msg.getMyConversations, { user: owner })).body.totalUnread).toBe(1);
     await call(msg.markConversationRead, { user: owner, params: { id } });
     expect((await call(msg.getMyConversations, { user: owner })).body.totalUnread).toBe(0);
+  });
+  test('MSG-07 Chưa từng đặt đơn ở quầy → không mở chat được', async () => {
+    const sv = await makeUser('student');
+    const { vendor } = await makeVendor();
+    const res = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+    expect(res.statusCode).toBe(403);
+  });
+  test('MSG-08 Danh sách quầy để chat chỉ gồm quầy sinh viên đã đặt đơn (kể cả đơn đã huỷ)', async () => {
+    const sv = await makeUser('student');
+    const { vendor: ordered } = await makeVendor();
+    const { vendor: cancelled } = await makeVendor();
+    const { vendor: never } = await makeVendor();
+    await completedOrder(sv, ordered);
+    await Order.create({
+      user: sv._id, vendor: cancelled._id, items: [], totalPrice: 30000, pickupSlot: '11:00 - 11:30',
+      status: 'Cancelled', paymentStatus: 'Refunded', paymentMethod: 'wallet',
+    });
+    const res = await call(msg.getVendorsForChat, { user: sv });
+    const ids = res.body.map((v) => String(v._id));
+    expect(ids).toEqual(expect.arrayContaining([String(ordered._id), String(cancelled._id)]));
+    expect(ids).not.toContain(String(never._id));
+  });
+  test('MSG-09 Admin vẫn thấy mọi quầy để nhắn hỗ trợ', async () => {
+    const admin = await makeUser('admin');
+    const { vendor } = await makeVendor();
+    const res = await call(msg.getVendorsForChat, { user: admin });
+    expect(res.body.map((v) => String(v._id))).toContain(String(vendor._id));
+  });
+  test('MSG-10 Hội thoại tạo từ khiếu nại vẫn mở lại được', async () => {
+    const sv = await makeUser('student');
+    const { vendor } = await makeVendor();
+    const order = await completedOrder(sv, vendor);
+    await call(reportCtl.createReport, { user: sv, body: { orderId: String(order._id), issueType: 'OTHER', description: 'Hỏi thêm' } });
+    await Order.deleteMany({ user: sv._id });
+    const res = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+    expect(res.statusCode).toBe(200);
   });
 });
 

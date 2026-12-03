@@ -9,6 +9,10 @@ const uid = (u) => String(u?._id || u?.id || u);
 
 const getAdminUser = async () => User.findOne({ role: 'admin' });
 
+/** Sinh viên chỉ chat được với quầy đã từng đặt đơn (kể cả đơn đã huỷ / bị từ chối — để còn khiếu nại) */
+const hasOrderedFromVendor = async (studentId, vendorId) =>
+    !!(await Order.exists({ user: studentId, vendor: vendorId }));
+
 const canAccessConversation = async (user, conversation) => {
     const userId = uid(user);
     if (user.role === 'admin') {
@@ -107,7 +111,7 @@ const getMyConversations = async (req, res) => {
     }
 };
 
-// [GET] Quầy để SV bắt đầu chat (từ đơn đã mua + tất cả quầy active)
+// [GET] Quầy để bắt đầu chat — SV: chỉ quầy đã từng đặt đơn; Admin: mọi quầy đang hoạt động
 const getVendorsForChat = async (req, res) => {
     try {
         // Sinh viên chọn quầy để chat; Admin chọn quầy để chủ động nhắn hỗ trợ
@@ -115,10 +119,13 @@ const getVendorsForChat = async (req, res) => {
             return res.status(403).json({ message: 'Chỉ khách hàng hoặc admin mới dùng được' });
         }
 
-        const orders = req.user.role === 'student'
+        const isStudent = req.user.role === 'student';
+        const orders = isStudent
             ? await Order.find({ user: req.user._id }).distinct('vendor')
             : [];
-        const vendors = await Vendor.find({ isActive: { $ne: false } })
+        const vendorFilter = { isActive: { $ne: false } };
+        if (isStudent) vendorFilter._id = { $in: orders };
+        const vendors = await Vendor.find(vendorFilter)
             .select('name imageUrl openTime closeTime')
             .sort({ name: 1 });
 
@@ -156,6 +163,10 @@ const startConversation = async (req, res) => {
                 student: user._id,
                 vendor: vendorId
             });
+            // Hội thoại đã có (VD tạo từ khiếu nại) thì vẫn mở lại được; tạo mới phải từng đặt đơn ở quầy
+            if (!conv && !(await hasOrderedFromVendor(user._id, vendor._id))) {
+                return res.status(403).json({ message: 'Bạn chỉ chat được với quầy mình đã từng đặt đơn.' });
+            }
             if (!conv) {
                 conv = await Conversation.create({
                     type: 'STUDENT_VENDOR',
