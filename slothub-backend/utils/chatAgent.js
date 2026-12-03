@@ -4,6 +4,7 @@ const { getVendorStatus, timeToMinutes } = require('./vendorHours');
 const { withPricing } = require('./pricing');
 const { validatePickupSchedule } = require('./pickupSchedule');
 const { generateWithFallback } = require('./geminiClient');
+const { getWeeklyBestSellers } = require('./weeklyBestSellers');
 
 /**
  * SlotAI — trợ lý đặt món.
@@ -18,7 +19,7 @@ const ACTIONS = [
     'update_order', 'show_order', 'confirm_order', 'cancel_order', 'chat', 'clarify', 'spin_wheel',
 ];
 
-const WHEEL_SIZE = 8;
+const WHEEL_SIZE = 10;
 
 const SORTS = ['calories_asc', 'rating_desc', 'price_asc', 'price_desc', 'protein_desc'];
 
@@ -329,20 +330,13 @@ const isWheelRequest = (message) => {
     return /khong biet (an|chon|nen an) gi|chua biet (an|chon) gi|(hom nay|bay gio|trua nay|toi nay|sang nay) an gi|an gi (bay gio|hom nay|day)|\brandom\b|ngau nhien|vong quay|quay (mon|so|thu|giup|di|cho|vong)|boc tham|chon (bua|dai)|\bwheel\b/.test(t);
 };
 
-const shuffle = (arr) => {
-    const a = [...arr];
-    for (let i = a.length - 1; i > 0; i -= 1) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [a[i], a[j]] = [a[j], a[i]];
-    }
-    return a;
-};
-
 /**
- * Chọn tối đa WHEEL_SIZE món thật (quầy hoạt động, còn hàng; mặc định không lấy đồ uống) cho vòng quay
- * và quyết định món trúng ở server. Tiêu chí khách nêu (giá, calo, từ khoá...) vẫn được áp dụng.
+ * Vòng quay gồm tối đa WHEEL_SIZE món thật (quầy hoạt động, còn hàng; mặc định không lấy đồ uống),
+ * xếp theo món BÁN CHẠY TRONG TUẦN (utils/weeklyBestSellers): tuần này trước, thiếu thì bù bằng
+ * các tuần gần đây, rồi tới món đánh giá cao. Món trúng do server chọn ngẫu nhiên trong vòng.
+ * Tiêu chí khách nêu (giá, calo, từ khoá...) vẫn được áp dụng.
  */
-const buildWheel = (criteria, catalog) => {
+const buildWheel = (criteria, catalog, sellers = []) => {
     const c = { ...criteria };
     delete c.sortBy;
     if (!c.category && !(c.keywords || []).length && !(c.excludeCategories || []).length) c.excludeCategories = ['Đồ uống'];
@@ -350,15 +344,39 @@ const buildWheel = (criteria, catalog) => {
     if (results.length < 2 && c.excludeCategories?.length && !criteria.excludeCategories?.length) {
         ({ results, notes } = searchMenu({ ...c, excludeCategories: [] }, catalog, { limit: 500 }));
     }
-    const items = shuffle(results).slice(0, WHEEL_SIZE)
-        .map((m) => ({ ...m, reason: `Vòng quay chọn ngẫu nhiên trong ${Math.min(results.length, WHEEL_SIZE)} món` }));
+
+    // results đã xếp theo đánh giá → dùng làm phần bù sau các món bán chạy
+    const byId = new Map(results.map((m) => [String(m._id), m]));
+    const ranked = [];
+    for (const s of sellers) {
+        const m = byId.get(s.menuItem);
+        if (!m) continue;
+        ranked.push({ m, s });
+        byId.delete(s.menuItem);
+        if (ranked.length >= WHEEL_SIZE) break;
+    }
+    for (const m of byId.values()) {
+        if (ranked.length >= WHEEL_SIZE) break;
+        ranked.push({ m, s: null });
+    }
+
+    const items = ranked.map(({ m, s }, i) => ({
+        ...m,
+        rank: i + 1,
+        weekSold: s?.weekQty || 0,
+        reason: s?.weekQty
+            ? `Bán chạy #${i + 1} tuần này (${s.weekQty} phần)`
+            : s?.pastQty
+                ? `Bán chạy #${i + 1} các tuần gần đây (${s.pastQty} phần)`
+                : `#${i + 1} — gợi ý thêm (chưa có lượt bán gần đây)`,
+    }));
     const winnerIndex = items.length ? Math.floor(Math.random() * items.length) : -1;
     return { items, winnerIndex, notes, desc: describeCriteria(c) };
 };
 
 const wheelReply = (wheel) => {
     const w = wheel.items[wheel.winnerIndex];
-    return `🎡 Vòng quay chọn cho bạn hôm nay: **${w.name}**${w.vendor?.name ? ` @ ${w.vendor.name}` : ''} — ${vnd(w.price)}${w.calories != null ? ` · ${w.calories} kcal` : ''}.\nBấm **Thêm vào đơn** để đặt luôn, hoặc **Quay lại** nếu chưa ưng nhé!`;
+    return `🎡 Vòng quay ${wheel.items.length} món bán chạy trong tuần chọn cho bạn: **${w.name}**${w.vendor?.name ? ` @ ${w.vendor.name}` : ''} — ${vnd(w.price)}${w.calories != null ? ` · ${w.calories} kcal` : ''} (${w.reason}).\nBấm **Thêm vào đơn** để đặt luôn, hoặc **Quay lại** nếu chưa ưng nhé!`;
 };
 
 // ===================== 3) ĐƠN NHÁP =====================
@@ -546,7 +564,13 @@ const handleChatTurn = async ({ message, context = {}, user }) => {
 
     if (intent.action === 'spin_wheel') {
         const criteria = mergeCriteria({}, intent.criteria, true);
-        const wheel = buildWheel(criteria, catalog);
+        let sellers = [];
+        try {
+            sellers = await getWeeklyBestSellers();
+        } catch (err) {
+            console.error('⚠️ Lỗi lấy món bán chạy tuần:', err.message);
+        }
+        const wheel = buildWheel(criteria, catalog, sellers);
         if (!wheel.items.length) {
             return {
                 reply: `Hiện chưa có món nào${wheel.desc ? ` khớp (${wheel.desc})` : ''} để quay 😥 Bạn thử nới điều kiện nhé!`,

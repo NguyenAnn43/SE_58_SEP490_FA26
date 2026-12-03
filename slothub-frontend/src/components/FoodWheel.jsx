@@ -2,13 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 
 /**
- * Vòng quay "Hôm nay ăn gì?" trong chatbot.
+ * Vòng quay "Hôm nay ăn gì?" trong chatbot — 10 món bán chạy trong tuần, xếp theo thứ hạng (#1 ở đỉnh, theo chiều kim đồng hồ).
  * Món trúng do server chọn (winnerIndex) — vòng quay chỉ diễn hoạt cảnh rồi dừng đúng ô đó.
  * Mỗi lần spinKey đổi là quay lại từ góc hiện tại.
  */
-const COLORS = ['#F27124', '#FFB347', '#FF8A5B', '#FFD166', '#F4A261', '#FFC9A3', '#E76F51', '#FFE0B2'];
+const COLORS = ['#F27124', '#FFB347', '#FF8A5B', '#FFD166', '#F4A261', '#FFC9A3', '#E76F51', '#FFE0B2', '#FB923C', '#FDBA74'];
 const SPIN_MS = 4200;
-const SIZE = 260;
+const SIZE = 280;
 const R = SIZE / 2;
 
 const polar = (deg, radius) => {
@@ -75,7 +75,7 @@ const FoodWheel = ({ items = [], winnerIndex = 0, spinKey = 0, done = false, can
           {items.map((item, i) => {
             const start = i * seg;
             const mid = start + seg / 2;
-            const [tx, ty] = polar(mid, R * 0.6);
+            const [tx, ty] = polar(mid, R * 0.58);
             const win = done && i === winnerIndex;
             return (
               <g key={String(item._id)}>
@@ -90,13 +90,13 @@ const FoodWheel = ({ items = [], winnerIndex = 0, spinKey = 0, done = false, can
                   x={tx}
                   y={ty}
                   fill="#3b1d0a"
-                  fontSize={n > 6 ? 10 : 11.5}
+                  fontSize={n > 8 ? 9.5 : n > 6 ? 10 : 11.5}
                   fontWeight="800"
                   textAnchor="middle"
                   dominantBaseline="middle"
                   transform={`rotate(${mid - 90} ${tx} ${ty})`}
                 >
-                  {shortName(item.name, n > 6 ? 13 : 16)}
+                  {`${item.rank || i + 1}. ${shortName(item.name, n > 8 ? 12 : n > 6 ? 13 : 16)}`}
                 </text>
               </g>
             );
@@ -106,6 +106,7 @@ const FoodWheel = ({ items = [], winnerIndex = 0, spinKey = 0, done = false, can
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-xl">🍽️</div>
       </div>
 
+      <p className="text-[10.5px] font-bold text-gray-400">Top món bán chạy trong tuần · cập nhật mỗi thứ Hai</p>
       {!done ? (
         <p className="text-xs font-bold text-gray-500 animate-pulse">Đang quay…</p>
       ) : canRespin && n > 1 ? (
