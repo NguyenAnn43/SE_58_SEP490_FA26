@@ -5,7 +5,7 @@ import { PortalThemeProvider, usePortalTheme } from '../../context/PortalThemeCo
 import api from '../../api/axios';
 import {
   LayoutDashboard, Users, Store, ArrowLeftRight,
-  Settings, LogOut, Bell, ExternalLink, Zap, MessageSquare, MessagesSquare, Menu, X, ScanSearch
+  Settings, LogOut, Bell, ExternalLink, Zap, MessageSquare, MessagesSquare, Menu, X
 } from 'lucide-react';
 
 import AdminDashboard from './subpages/AdminDashboard';
@@ -15,7 +15,6 @@ import AdminSettings from './subpages/AdminSettings';
 import AdminVendors from './subpages/AdminVendors';
 import AdminNotifications from './subpages/AdminNotifications';
 import AdminForum from './subpages/AdminForum';
-import AdminImageLabeling from './subpages/AdminImageLabeling';
 import MessagingCenter from '../../components/messaging/MessagingCenter';
 import BrandLogo from '../../components/BrandLogo';
 import PortalThemeToggle from '../../components/PortalThemeToggle';
@@ -90,7 +89,6 @@ const AdminPageContent = () => {
     { id: 'users', label: 'Quản lý Tài khoản', icon: <Users size={20} /> },
     { id: 'vendors', label: 'Quản lý Gian hàng', icon: <Store size={20} /> },
     { id: 'forum', label: 'Kiểm duyệt Diễn đàn', icon: <MessagesSquare size={20} /> },
-    { id: 'image-search', label: 'Nhận dạng ảnh món', icon: <ScanSearch size={20} /> },
     { id: 'messages', label: 'Tin nhắn quầy', icon: <MessageSquare size={20} /> },
     { id: 'notifications', label: 'Thông báo hệ thống', icon: <Bell size={20} /> },
     { id: 'settings', label: 'Cấu hình hệ thống', icon: <Settings size={20} /> },
@@ -265,7 +263,6 @@ const AdminPageContent = () => {
             {activeTab === 'settings' && <AdminSettings />}
             {activeTab === 'vendors' && <AdminVendors />}
             {activeTab === 'forum' && <AdminForum />}
-            {activeTab === 'image-search' && <AdminImageLabeling />}
             {activeTab === 'messages' && <MessagingCenter mode="admin" theme={theme} />}
             {activeTab === 'notifications' && <AdminNotifications />}
           </div>
