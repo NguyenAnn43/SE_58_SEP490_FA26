@@ -3,14 +3,38 @@ import { createPortal } from 'react-dom';
 import { Camera, X, Loader2, ImagePlus, Search, Sparkles, Store, Star } from 'lucide-react';
 import api from '../api/axios';
 import FoodDetailModal from './FoodDetailModal';
-import { EMBEDDING_MODEL, embedImage, loadImageFromFile, makeThumbnail } from '../utils/imageEmbedding';
 
 const vnd = (n) => `${Number(n || 0).toLocaleString('vi-VN')}đ`;
-const CONSENT_KEY = 'slothub:image-search-consent';
+
+const loadImageFromFile = (file) => new Promise((resolve, reject) => {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => resolve(img);
+  img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Không đọc được ảnh')); };
+  img.src = url;
+});
+
+/** Ảnh thu nhỏ JPEG (data URL) đủ nhỏ để gửi kèm JSON (< ~90KB) */
+const makeThumbnail = (img, maxSide = 384, maxChars = 90000) => {
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+  let quality = 0.8;
+  let data = canvas.toDataURL('image/jpeg', quality);
+  while (data.length > maxChars && quality > 0.3) {
+    quality -= 0.15;
+    data = canvas.toDataURL('image/jpeg', quality);
+  }
+  return data;
+};
 
 /**
- * Nút 📷 trong ô tìm kiếm: khách chụp / chọn ảnh món ăn → trình duyệt trích đặc trưng (MobileNet)
- * → POST /api/image-search/search → nhãn dự đoán + các món phù hợp.
+ * Nút 📷 trong ô tìm kiếm: khách chụp / chọn ảnh món ăn → POST /api/image-search/identify-ai
+ * → Gemini nhận dạng món + các món giống nhất trong thực đơn.
  */
 const ImageSearchButton = ({ onSearchText, className = '' }) => {
   const [open, setOpen] = useState(false);
@@ -20,13 +44,10 @@ const ImageSearchButton = ({ onSearchText, className = '' }) => {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [detailId, setDetailId] = useState(null);
-  const [consent, setConsent] = useState(() => localStorage.getItem(CONSENT_KEY) !== '0');
   const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef(null);
   const cameraRef = useRef(null);
   const runIdRef = useRef(0);
-  const aiImageRef = useRef('');
-  const [ai, setAi] = useState({ status: 'idle', data: null, items: [], error: '' });
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
@@ -34,8 +55,6 @@ const ImageSearchButton = ({ onSearchText, className = '' }) => {
     runIdRef.current += 1;
     setStage('pick');
     setResult(null);
-    setAi({ status: 'idle', data: null, items: [], error: '' });
-    aiImageRef.current = '';
     setError('');
     setPreview('');
   };
@@ -57,25 +76,16 @@ const ImageSearchButton = ({ onSearchText, className = '' }) => {
     setStage('loading');
     setError('');
     try {
-      setStatus('Đang tải mô hình nhận dạng (lần đầu có thể mất vài giây)...');
+      setStatus('Đang chuẩn bị ảnh...');
       const img = await loadImageFromFile(file);
-      setStatus('Đang phân tích hình ảnh...');
-      const embeddings = await embedImage(img);
-      const thumbnail = consent ? makeThumbnail(img) : undefined;
-      aiImageRef.current = makeThumbnail(img, 384, 90000); // dùng nếu cần hỏi Gemini
+      const image = makeThumbnail(img);
       URL.revokeObjectURL(img.src);
       if (runId !== runIdRef.current) return;
-      setStatus('Đang tìm món phù hợp...');
-      const res = await api.post('/image-search/search', {
-        embeddings,
-        embeddingModel: EMBEDDING_MODEL,
-        saveForTraining: consent,
-        thumbnail,
-      });
+      setStatus('SlotAI đang nhận dạng món trong ảnh...');
+      const res = await api.post('/image-search/identify-ai', { image });
       if (runId !== runIdRef.current) return;
       setResult(res.data);
       setStage('result');
-      if (res.data.aiFallback) askGemini(runId, res.data.savedSampleId);
     } catch (err) {
       if (runId !== runIdRef.current) return;
       setStage('error');
@@ -83,36 +93,11 @@ const ImageSearchButton = ({ onSearchText, className = '' }) => {
     }
   };
 
-  /** Dự phòng: mô hình tự huấn luyện chưa chắc chắn → nhờ Gemini nhận dạng ảnh */
-  const askGemini = async (runId = runIdRef.current, sampleId = result?.savedSampleId) => {
-    if (!aiImageRef.current) return;
-    setAi({ status: 'loading', data: null, items: [], error: '' });
-    try {
-      const res = await api.post('/image-search/identify-ai', { image: aiImageRef.current, sampleId: sampleId || undefined });
-      if (runId !== runIdRef.current) return;
-      setAi({ status: 'done', data: res.data.ai, items: res.data.items || [], error: '' });
-    } catch (err) {
-      if (runId !== runIdRef.current) return;
-      setAi({ status: 'error', data: null, items: [], error: err.response?.data?.message || 'Gemini không nhận dạng được ảnh này' });
-    }
-  };
-
   const onFiles = (files) => analyze(files?.[0]);
 
-  const toggleConsent = (v) => {
-    setConsent(v);
-    localStorage.setItem(CONSENT_KEY, v ? '1' : '0');
-  };
-
-  const top = result?.predictions?.[0];
-  const aiOk = ai.status === 'done' && ai.data?.isFood && ai.data?.dishName;
-  // Khi mô hình chưa chắc chắn, ưu tiên món Gemini chọn; bỏ món trùng
-  const combinedItems = (() => {
-    const list = aiOk && result?.aiFallback ? [...ai.items, ...(result?.items || [])] : [...(result?.items || []), ...(aiOk ? ai.items : [])];
-    const seen = new Set();
-    return list.filter((it) => { const id = String(it._id); if (seen.has(id)) return false; seen.add(id); return true; }).slice(0, 10);
-  })();
-  const searchName = aiOk && (result?.aiFallback || !top) ? (ai.data.label?.name || ai.data.dishName) : top?.name;
+  const ai = result?.ai;
+  const aiOk = !!(ai?.isFood && ai?.dishName);
+  const items = result?.items || [];
 
   const modal = open && (
     <div
@@ -160,11 +145,7 @@ const ImageSearchButton = ({ onSearchText, className = '' }) => {
                   </button>
                 </div>
               </div>
-              <label className="flex items-start gap-2 mt-4 text-xs text-gray-500 cursor-pointer">
-                <input type="checkbox" checked={consent} onChange={(e) => toggleConsent(e.target.checked)} className="mt-0.5 accent-[#F27124]" />
-                <span>Cho phép lưu ảnh thu nhỏ để quản trị viên gán nhãn, giúp SlotAI nhận dạng chính xác hơn.</span>
-              </label>
-              <p className="mt-2 text-[11px] text-gray-400">Khi mô hình của SlotHub chưa chắc chắn, ảnh thu nhỏ sẽ được gửi tới Gemini (Google) để nhận dạng.</p>
+              <p className="mt-4 text-[11px] text-gray-400">Ảnh thu nhỏ được gửi tới Gemini (Google) để nhận dạng món, SlotHub không lưu ảnh của bạn.</p>
             </>
           )}
 
@@ -189,42 +170,21 @@ const ImageSearchButton = ({ onSearchText, className = '' }) => {
               <div className="flex gap-4 items-start mb-5">
                 {preview && <img src={preview} alt="Ảnh đã chọn" className="w-24 h-24 object-cover rounded-2xl shadow-md shrink-0" />}
                 <div className="min-w-0 flex-1">
-                  {top ? (
+                  {aiOk ? (
                     <>
                       <p className="text-xs font-black uppercase tracking-wider text-gray-400 mb-1 flex items-center gap-1"><Sparkles size={12} /> SlotAI nhận dạng</p>
-                      <div className="flex flex-wrap gap-2">
-                        {result.predictions.map((p, i) => (
-                          <span key={p.labelId} className={`text-sm font-black px-3 py-1 rounded-full ${i === 0 ? 'bg-[#F27124] text-white' : 'bg-orange-50 text-[#D95F1B]'}`}>
-                            {p.name} · {Math.round(p.confidence * 100)}%
-                          </span>
-                        ))}
-                      </div>
-                      {result.lowConfidence && <p className="text-xs text-amber-600 mt-2">Mình chưa chắc chắn lắm — kết quả có kèm các món có ảnh giống nhất.</p>}
+                      <span className="inline-block text-sm font-black px-3 py-1 rounded-full bg-[#F27124] text-white">
+                        {ai.dishName} · {Math.round((ai.confidence || 0) * 100)}%
+                      </span>
+                      {ai.description && <p className="text-xs text-gray-500 mt-2">{ai.description}</p>}
                     </>
                   ) : (
-                    <p className="text-sm text-gray-600">Mô hình nhận dạng chưa được huấn luyện — đây là các món có <strong>ảnh giống nhất</strong> trong thực đơn.</p>
+                    <p className="text-sm text-gray-600">Ảnh này có vẻ không phải món ăn / đồ uống. Bạn thử chụp rõ món hơn nhé!</p>
                   )}
-                  {ai.status === 'loading' && (
-                    <p className="text-xs font-bold text-[#F27124] mt-2 flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> Gemini đang nhận dạng thêm...</p>
-                  )}
-                  {ai.status === 'done' && (
-                    aiOk ? (
-                      <div className="mt-2 text-xs bg-blue-50 border border-blue-100 rounded-xl px-3 py-2">
-                        <p className="font-black text-blue-700 flex items-center gap-1"><Sparkles size={12} /> Gemini nhận dạng: {ai.data.dishName} · {Math.round(ai.data.confidence * 100)}%</p>
-                        {ai.data.description && <p className="text-blue-600 mt-0.5">{ai.data.description}</p>}
-                      </div>
-                    ) : <p className="text-xs text-gray-500 mt-2">Gemini: ảnh này có vẻ không phải món ăn / đồ uống.</p>
-                  )}
-                  {ai.status === 'error' && <p className="text-xs text-red-500 mt-2">{ai.error}</p>}
                   <div className="flex flex-wrap gap-2 mt-3">
-                    {searchName && onSearchText && (
-                      <button type="button" onClick={() => { onSearchText(searchName); close(); }} className="flex items-center gap-1 text-xs font-black px-3 py-1.5 rounded-full bg-gray-900 text-white">
-                        <Search size={12} /> Tìm "{searchName}" trong thực đơn
-                      </button>
-                    )}
-                    {result.aiAvailable && (ai.status === 'idle' || ai.status === 'error') && (
-                      <button type="button" onClick={() => askGemini()} className="flex items-center gap-1 text-xs font-bold px-3 py-1.5 rounded-full border border-blue-200 text-blue-700">
-                        <Sparkles size={12} /> Hỏi Gemini
+                    {aiOk && onSearchText && (
+                      <button type="button" onClick={() => { onSearchText(ai.dishName); close(); }} className="flex items-center gap-1 text-xs font-black px-3 py-1.5 rounded-full bg-gray-900 text-white">
+                        <Search size={12} /> Tìm "{ai.dishName}" trong thực đơn
                       </button>
                     )}
                     <button type="button" onClick={reset} className="text-xs font-bold px-3 py-1.5 rounded-full border border-gray-200 text-gray-600">Chọn ảnh khác</button>
@@ -232,11 +192,11 @@ const ImageSearchButton = ({ onSearchText, className = '' }) => {
                 </div>
               </div>
 
-              {combinedItems.length === 0 ? (
+              {items.length === 0 ? (
                 <p className="text-center text-gray-500 py-6">Chưa tìm thấy món nào phù hợp trong thực đơn 😥</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {combinedItems.map((item) => (
+                  {items.map((item) => (
                     <button
                       key={item._id}
                       type="button"
