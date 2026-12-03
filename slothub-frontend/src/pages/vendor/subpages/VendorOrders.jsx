@@ -14,6 +14,24 @@ const displayStatus = (o) => {
   return String(o.status || '').toLowerCase();
 };
 
+/**
+ * Mốc giờ nhận món của đơn (ms) — dùng để xếp tab "Đang làm": đơn cần giao sớm hơn lên trước.
+ * Ưu tiên pickupSlotStartAt; đơn cũ không có thì suy từ ngày đặt + pickupDay + giờ bắt đầu trong pickupSlot ("11:00 - 11:30").
+ */
+const pickupTime = (o) => {
+  const start = o.pickupSlotStartAt ? new Date(o.pickupSlotStartAt).getTime() : NaN;
+  if (!Number.isNaN(start)) return start;
+  const m = String(o.pickupSlot || '').match(/(\d{1,2}):(\d{2})/);
+  const base = new Date(o.createdAt || Date.now());
+  if (Number.isNaN(base.getTime()) || !m) return Number.MAX_SAFE_INTEGER;
+  if (o.pickupDay === 'tomorrow') base.setDate(base.getDate() + 1);
+  base.setHours(Number(m[1]), Number(m[2]), 0, 0);
+  return base.getTime();
+};
+
+const byPickupTime = (a, b) =>
+  (pickupTime(a) - pickupTime(b)) || (new Date(a.createdAt) - new Date(b.createdAt));
+
 const FILTERS = [
   { key: 'awaiting', label: 'Chờ duyệt' },
   { key: 'processing', label: 'Đang làm' },
@@ -73,7 +91,9 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
     acc[k] = (acc[k] || 0) + 1;
     return acc;
   }, {});
-  const visible = filter === 'all' ? orders : orders.filter((o) => displayStatus(o) === filter);
+  const filtered = filter === 'all' ? orders : orders.filter((o) => displayStatus(o) === filter);
+  // Tab "Đang làm": xếp theo giờ nhận món (sớm trước), không theo thứ tự được duyệt
+  const visible = filter === 'processing' ? [...filtered].sort(byPickupTime) : filtered;
 
   const run = async (id, fn) => {
     setBusyId(id);
