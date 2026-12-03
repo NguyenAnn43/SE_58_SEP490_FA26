@@ -66,6 +66,32 @@ const byPickupTime = (a, b) =>
   || (pickupTime(a) - pickupTime(b))
   || (new Date(a.createdAt) - new Date(b.createdAt));
 
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/**
+ * Khoá khung giờ nhận món để lọc: "11:00-11:30" (chuẩn hoá từ pickupSlot "11:00 - 11:30" / "11:00 – 11:30").
+ * Đơn tự tạo từ gói ăn không có khung giờ (nhận cả ngày theo giờ quầy) gom vào 'mealplan'.
+ */
+const slotKeyOf = (o) => {
+  if (o.mealPlanSubscription && !o.pickupSlotId) return 'mealplan';
+  const raw = String(o.pickupSlot || '').trim();
+  const m = raw.match(/(\d{1,2}):(\d{2})\D+(\d{1,2}):(\d{2})/);
+  if (m) return `${pad2(m[1])}:${m[2]}-${pad2(m[3])}:${m[4]}`;
+  return raw || 'none';
+};
+
+const slotLabelOf = (key) => {
+  if (key === 'mealplan') return 'Gói ăn (cả ngày)';
+  if (key === 'none') return 'Chưa có giờ';
+  return key.replace('-', ' – ');
+};
+
+/** Khung giờ xếp theo giờ bắt đầu; gói ăn và "chưa có giờ" xuống cuối */
+const bySlotKey = (a, b) => {
+  const rank = (k) => (k === 'mealplan' ? 1 : k === 'none' ? 2 : 0);
+  return rank(a) - rank(b) || a.localeCompare(b);
+};
+
 const FILTERS = [
   { key: 'awaiting', label: 'Chờ duyệt' },
   { key: 'processing', label: 'Đang làm' },
@@ -99,6 +125,7 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('awaiting');
+  const [slotFilter, setSlotFilter] = useState('all'); // khung giờ nhận món
   const [busyId, setBusyId] = useState(null);
   const [rejecting, setRejecting] = useState(null);   // đơn đang mở hộp thoại từ chối
   const [reason, setReason] = useState('');
@@ -119,12 +146,26 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
 
   useEffect(() => { fetchOrders(); }, [fetchOrders, refreshKey]);
 
-  const counts = orders.reduce((acc, o) => {
+  // Hai bộ lọc kết hợp: số đếm ở tab trạng thái theo khung giờ đang chọn, số đếm ở khung giờ theo trạng thái đang chọn
+  const matchSlot = (o) => slotFilter === 'all' || slotKeyOf(o) === slotFilter;
+  const matchStatus = (o) => filter === 'all' || displayStatus(o) === filter;
+
+  const slotOrders = orders.filter(matchSlot);
+  const counts = slotOrders.reduce((acc, o) => {
     const k = displayStatus(o);
     acc[k] = (acc[k] || 0) + 1;
     return acc;
   }, {});
-  const filtered = filter === 'all' ? orders : orders.filter((o) => displayStatus(o) === filter);
+
+  const statusOrders = orders.filter(matchStatus);
+  const slotCounts = statusOrders.reduce((acc, o) => {
+    const k = slotKeyOf(o);
+    acc[k] = (acc[k] || 0) + 1;
+    return acc;
+  }, {});
+  const slotKeys = [...new Set([...orders.map(slotKeyOf), ...(slotFilter !== 'all' ? [slotFilter] : [])])].sort(bySlotKey);
+
+  const filtered = statusOrders.filter(matchSlot);
   // Tab "Đang làm": xếp theo giờ nhận món (sớm trước), không theo thứ tự được duyệt
   const visible = filter === 'processing' ? [...filtered].sort(byPickupTime) : filtered;
 
@@ -189,7 +230,7 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
       {/* BỘ LỌC TRẠNG THÁI */}
       <div className="flex gap-2 overflow-x-auto pb-1">
         {FILTERS.map((f) => {
-          const n = f.key === 'all' ? orders.length : (counts[f.key] || 0);
+          const n = f.key === 'all' ? slotOrders.length : (counts[f.key] || 0);
           const active = filter === f.key;
           return (
             <button
@@ -207,8 +248,36 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
         })}
       </div>
 
+      {/* BỘ LỌC KHUNG GIỜ NHẬN MÓN */}
+      {slotKeys.length > 0 && (
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <span className="shrink-0 flex items-center gap-1 text-xs font-black uppercase tracking-wide portal-muted">
+            <Clock size={14} className="text-[#F27124]" /> Giờ nhận
+          </span>
+          {['all', ...slotKeys].map((k) => {
+            const active = slotFilter === k;
+            const n = k === 'all' ? statusOrders.length : (slotCounts[k] || 0);
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setSlotFilter(k)}
+                className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
+                  active ? 'bg-gray-900 text-white border-gray-900' : 'border-[var(--portal-border)] portal-text-secondary hover:border-[#F27124]'
+                } ${!active && n === 0 ? 'opacity-50' : ''}`}
+              >
+                {k === 'all' ? 'Tất cả giờ' : slotLabelOf(k)}
+                <span className={`ml-1.5 px-1 rounded ${active ? 'bg-white/25' : 'bg-[var(--portal-input-bg)]'}`}>{n}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {visible.length === 0 ? (
-        <div className="text-center py-16 portal-muted">Không có đơn nào ở mục này.</div>
+        <div className="text-center py-16 portal-muted">
+          {slotFilter !== 'all' ? `Không có đơn nào ở mục này trong khung ${slotLabelOf(slotFilter)}.` : 'Không có đơn nào ở mục này.'}
+        </div>
       ) : (
         visible.map((order, idx) => {
           const ds = displayStatus(order);
