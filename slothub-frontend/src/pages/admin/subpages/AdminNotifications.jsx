@@ -2,7 +2,20 @@ import React, { useState, useEffect } from 'react';
 import api from '../../../api/axios';
 import { Bell, ArrowDownToLine, ArrowUpFromLine, Store, AlertTriangle, Info, CheckCircle2, Loader2, UserPlus, Wallet } from 'lucide-react';
 
-const AdminNotifications = () => {
+// Tab trong trang admin tương ứng với từng thông báo
+const ADMIN_TABS = ['dashboard', 'transactions', 'users', 'vendors', 'forum', 'messages', 'settings'];
+const TAB_BY_TYPE = {
+  NEW_VENDOR: 'vendors',
+  NEW_USER: 'users',
+  DEPOSIT: 'transactions',
+  WITHDRAW: 'transactions',
+  PAYOUT: 'transactions',
+  REPORT: 'messages',
+};
+const targetTabOf = (notif) =>
+  (ADMIN_TABS.includes(notif.actionLink) && notif.actionLink) || TAB_BY_TYPE[notif.type] || null;
+
+const AdminNotifications = ({ onNavigateTab }) => {
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -30,6 +43,15 @@ const AdminNotifications = () => {
     } catch (error) {
       console.error('Lỗi cập nhật:', error);
     }
+  };
+
+  const openNotification = async (notif) => {
+    const tab = targetTabOf(notif);
+    if (!notif.isRead) {
+      try { await api.put(`/admin/notifications/${notif._id}/read`); } catch (e) { /* bỏ qua */ }
+    }
+    if (tab && onNavigateTab) onNavigateTab(tab);
+    else fetchNotifications();
   };
 
   // Hàm render Icon và Màu sắc dựa trên loại thông báo
@@ -97,7 +119,9 @@ const AdminNotifications = () => {
           notifications.map((notif) => (
             <div 
               key={notif._id} 
-              className={`flex items-start gap-4 p-5 rounded-2xl border transition-all ${notif.isRead ? 'portal-card opacity-70 border border-[var(--portal-border)] opacity-70' : 'portal-card border border-[var(--portal-border)] shadow-lg'}`}
+              onClick={() => openNotification(notif)}
+              title={targetTabOf(notif) ? 'Mở trang xử lý' : undefined}
+              className={`flex items-start gap-4 p-5 rounded-2xl border transition-all ${targetTabOf(notif) ? 'cursor-pointer hover:border-[#F27124]/50 ' : ''}${notif.isRead ? 'portal-card opacity-70 border border-[var(--portal-border)] opacity-70' : 'portal-card border border-[var(--portal-border)] shadow-lg'}`}
             >
               {renderNotificationIcon(notif.type)}
               
@@ -117,7 +141,7 @@ const AdminNotifications = () => {
 
               {!notif.isRead && (
                 <button 
-                  onClick={() => handleMarkAsRead(notif._id)}
+                  onClick={(e) => { e.stopPropagation(); handleMarkAsRead(notif._id); }}
                   title="Đánh dấu đã đọc"
                   className="w-10 h-10 rounded-full flex items-center justify-center bg-[var(--portal-surface)] portal-muted hover:text-green-400 hover:bg-green-500/10 transition-colors border border-[var(--portal-border)]"
                 >

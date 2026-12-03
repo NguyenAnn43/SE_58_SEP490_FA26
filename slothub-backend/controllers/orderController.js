@@ -212,6 +212,21 @@ const createOrderCore = async (req, res, idempotencyKey) => {
             groupEntries.push(result);
         }
 
+        // Sức chứa khung giờ: mỗi đơn (mỗi quầy) chiếm 1 chỗ trong khung giờ của ngày đó
+        if (slot.maxCapacity > 0) {
+            const usedSlots = await Order.countDocuments({
+                pickupSlotId: slot._id,
+                pickupSlotStartAt,
+                status: { $nin: ['Cancelled', 'Rejected'] },
+                paymentStatus: { $ne: 'Failed' },
+            });
+            if (usedSlots + vendorGroups.size > slot.maxCapacity) {
+                return res.status(400).json({
+                    message: 'Khung giờ này đã đủ số đơn. Vui lòng chọn khung giờ khác.',
+                });
+            }
+        }
+
         const checkoutBatchId = vendorGroups.size > 1 ? crypto.randomUUID() : undefined;
         const createdOrders = [];
         const vendorNames = {};

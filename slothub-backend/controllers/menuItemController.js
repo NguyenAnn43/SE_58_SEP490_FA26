@@ -160,6 +160,10 @@ const createMenuItem = async (req, res) => {
         await newItem.save();
         res.status(201).json({ message: 'Đã thêm món mới vào Menu!', item: newItem });
     } catch (error) {
+        if (error.name === 'ValidationError' || error.name === 'CastError') {
+            const first = error.errors ? Object.values(error.errors)[0] : null;
+            return res.status(400).json({ message: first?.message || 'Dữ liệu món không hợp lệ!' });
+        }
         res.status(500).json({ message: 'Lỗi thêm món', error: error.message });
     }
 };

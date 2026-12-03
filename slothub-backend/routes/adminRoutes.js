@@ -15,10 +15,16 @@ const {
   getCancellationPolicyAdmin,
   updateCancellationPolicyAdmin,
 } = require("../controllers/adminController");
-const { protect } = require("../middlewares/authMiddleware");
+const { protect, authorize } = require("../middlewares/authMiddleware");
 
 // Bảo mật: Phải có token đăng nhập mới được gọi
 router.use(protect);
+
+// Sinh viên / quầy cũng cần đọc STK hệ thống (thông tin chuyển khoản)
+router.get("/bank-info", getAdminBankInfo);
+
+// Mọi route bên dưới chỉ dành cho admin
+router.use(authorize("admin"));
 
 // UC-43 - View Admin Dashboard.
 // UC-44 - View Cash Flow Chart.
@@ -28,7 +34,6 @@ router.get("/cash-flow", getCashFlowChart);
 router.get("/activity", getDashboardActivity);
 
 // UC-50 - Config System Bank.
-router.get("/bank-info", getAdminBankInfo);
 router.put("/bank-info", updateAdminBankInfo);
 
 // UC-48 - Approve Stall Registrations.

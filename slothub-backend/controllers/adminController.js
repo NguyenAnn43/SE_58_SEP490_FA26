@@ -404,6 +404,7 @@ const getPendingVendors = async (req, res) => {
 // UC-48 - Approve Stall Registrations.
 const approveVendor = async (req, res) => {
   try {
+    if (req.user?.role !== "admin") return res.status(403).json({ message: "Chỉ admin mới được thực hiện thao tác này!" });
     const { userId } = req.params;
 
     const user = await User.findByIdAndUpdate(
@@ -436,6 +437,7 @@ const approveVendor = async (req, res) => {
 // UC-48 - Approve Stall Registrations (reject an application).
 const rejectVendor = async (req, res) => {
   try {
+    if (req.user?.role !== "admin") return res.status(403).json({ message: "Chỉ admin mới được thực hiện thao tác này!" });
     const { userId } = req.params;
 
     await User.findByIdAndDelete(userId);
@@ -461,6 +463,7 @@ const rejectVendor = async (req, res) => {
 // UC-50 - Config System Bank (save configured bank details).
 const updateAdminBankInfo = async (req, res) => {
   try {
+    if (req.user?.role !== "admin") return res.status(403).json({ message: "Chỉ admin mới được thực hiện thao tác này!" });
     const { bankName, accountNumber, accountName } = req.body;
 
     const admin = await User.findById(req.user._id);

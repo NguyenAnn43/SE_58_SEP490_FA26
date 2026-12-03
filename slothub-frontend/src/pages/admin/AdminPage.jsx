@@ -264,7 +264,7 @@ const AdminPageContent = () => {
             {activeTab === 'vendors' && <AdminVendors />}
             {activeTab === 'forum' && <AdminForum />}
             {activeTab === 'messages' && <MessagingCenter mode="admin" theme={theme} />}
-            {activeTab === 'notifications' && <AdminNotifications />}
+            {activeTab === 'notifications' && <AdminNotifications onNavigateTab={setActiveTab} />}
           </div>
         </div>
       </main>

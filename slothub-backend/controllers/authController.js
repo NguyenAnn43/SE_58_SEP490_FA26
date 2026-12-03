@@ -297,7 +297,20 @@ const logout = async (req, res) => {
 // ==========================================
 const registerVendor = async (req, res) => {
   try {
-    const { name, vendorName, email, password } = req.body;
+    const name = String(req.body.name || '').trim();
+    const vendorName = String(req.body.vendorName || '').trim();
+    const email = String(req.body.email || '').trim();
+    const { password } = req.body;
+
+    if (!name || !vendorName || !email || !password) {
+      return res.status(400).json({ message: 'Vui lòng nhập đầy đủ họ tên, tên quầy, email và mật khẩu!' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ message: 'Email không hợp lệ!' });
+    }
+    if (String(password).length < 6) {
+      return res.status(400).json({ message: 'Mật khẩu phải có ít nhất 6 ký tự!' });
+    }
 
     const userExists = await User.findOne({ email });
     if (userExists) {
@@ -322,7 +335,16 @@ const registerVendor = async (req, res) => {
       closeTime: normalizeTimeString(req.body.closeTime, '21:00'),
       category: req.body.category || 'Cơm'
     });
-    await newVendor.save();
+    try {
+      await newVendor.save();
+    } catch (vendorErr) {
+      // Không để lại tài khoản chủ quầy "mồ côi" khi tạo quầy thất bại
+      await User.deleteOne({ _id: newOwner._id });
+      if (vendorErr.name === 'ValidationError') {
+        return res.status(400).json({ message: 'Thông tin quầy không hợp lệ!', error: vendorErr.message });
+      }
+      throw vendorErr;
+    }
 
     await notifyAdmin(req, {
       title: 'Quầy mới chờ duyệt',

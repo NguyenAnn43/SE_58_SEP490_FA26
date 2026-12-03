@@ -508,6 +508,10 @@ const addMenuItem = async (req, res) => {
         await newItem.save();
         res.status(201).json({ message: 'Thêm món mới thành công!', item: newItem });
     } catch (error) {
+        if (error.name === 'ValidationError' || error.name === 'CastError') {
+            const first = error.errors ? Object.values(error.errors)[0] : null;
+            return res.status(400).json({ message: first?.message || 'Dữ liệu món không hợp lệ!' });
+        }
         res.status(500).json({ message: 'Lỗi khi thêm món', error: error.message });
     }
 };
@@ -561,12 +565,23 @@ const updateMenuItem = async (req, res) => {
         );
         res.status(200).json({ message: 'Cập nhật món thành công!', item: updatedItem });
     } catch (error) {
+        if (error.name === 'ValidationError' || error.name === 'CastError') {
+            const first = error.errors ? Object.values(error.errors)[0] : null;
+            return res.status(400).json({ message: first?.message || 'Dữ liệu món không hợp lệ!' });
+        }
         res.status(500).json({ message: 'Lỗi khi cập nhật món', error: error.message });
     }
 };
 
 const deleteMenuItem = async (req, res) => {
     try {
+        const vendor = await Vendor.findOne({ owner: req.user.id });
+        if (!vendor) return res.status(404).json({ message: 'Bạn chưa có gian hàng!' });
+        const item = await MenuItem.findById(req.params.id).select('vendor');
+        if (!item) return res.status(404).json({ message: 'Không tìm thấy món ăn!' });
+        if (item.vendor.toString() !== vendor._id.toString()) {
+            return res.status(403).json({ message: 'Bạn không có quyền xóa món này!' });
+        }
         await MenuItem.findByIdAndDelete(req.params.id);
         res.status(200).json({ message: 'Đã xóa món ăn khỏi thực đơn!' });
     } catch (error) {

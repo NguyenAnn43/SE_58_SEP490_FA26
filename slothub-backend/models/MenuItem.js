@@ -9,9 +9,9 @@ const reviewSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 const menuItemSchema = new mongoose.Schema({
-    name: { type: String, required: true },
+    name: { type: String, required: [true, 'Vui lòng nhập tên món!'], trim: true },
     vendor: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor', required: true }, 
-    price: { type: Number, required: true },
+    price: { type: Number, required: [true, 'Vui lòng nhập giá món!'], min: [0, 'Giá món không được âm!'] },
     description: { type: String },
     imageUrl: { type: String }, 
     category: { type: String, default: 'Cơm' }, 

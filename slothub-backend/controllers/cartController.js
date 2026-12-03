@@ -151,6 +151,13 @@ exports.removeFromCart = async (req, res) => {
 exports.clearCart = async (req, res) => {
     try {
         const cart = await Cart.findOne({ user: req.user.id });
+        if (!cart) {
+            // Chưa có giỏ thì coi như đã trống
+            return res.status(200).json({
+                message: 'Giỏ hàng đã được làm sạch',
+                cart: { user: req.user.id, items: [], totalPrice: 0 }
+            });
+        }
         cart.items = [];
         await cart.save();
         

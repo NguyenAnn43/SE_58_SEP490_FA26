@@ -44,8 +44,12 @@ const updateProfile = async (req, res) => {
 
     const { name, phone, avatar, bankAccount } = req.body;
     const updateFields = {};
-    if (name !== undefined && name !== null)
-      updateFields.name = String(name).trim();
+    if (name !== undefined && name !== null) {
+      const trimmedName = String(name).trim();
+      if (!trimmedName)
+        return res.status(400).json({ message: "Họ tên không được để trống!" });
+      updateFields.name = trimmedName;
+    }
     if (phone !== undefined && phone !== null) {
       const normalized = String(phone).trim();
       if (normalized && !/^0\d{9,10}$/.test(normalized)) {

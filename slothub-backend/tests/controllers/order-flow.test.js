@@ -1,0 +1,282 @@
+// Giỏ hàng → đặt đơn → quầy duyệt → sẵn sàng → nhận món bằng OTP/QR → huỷ đơn & hoàn tiền
+// (controllers/cartController, orderController, orderApprovalController)
+jest.mock('../../utils/sendEmail', () => jest.fn().mockResolvedValue({}));
+const User = require('../../models/User');
+const Order = require('../../models/Order');
+const MenuItem = require('../../models/MenuItem');
+const Cart = require('../../models/Cart');
+const cart = require('../../controllers/cartController');
+const orders = require('../../controllers/orderController');
+const approval = require('../../controllers/orderApprovalController');
+const { useTestDb } = require('../helpers/db');
+const { makeUser, makeVendor, makeItem, makeSlot, fillCart, call } = require('../helpers/factory');
+
+useTestDb();
+
+/** Sinh viên có ví + 1 quầy mở cả ngày + 1 món + khung giờ; đặt cho ngày mai để không phụ thuộc giờ chạy test */
+const setup = async ({ balance = 200000, item = {}, slot = {}, vendor = {} } = {}) => {
+  const admin = await makeUser('admin');
+  const sv = await makeUser('student', { walletBalance: balance });
+  const { owner, vendor: v } = await makeVendor(vendor);
+  const dish = await makeItem(v, { price: 30000, ...item });
+  const s = await makeSlot(slot);
+  return { admin, sv, owner, vendor: v, dish, slot: s };
+};
+const placeOrder = (sv, dish, slot, extra = {}) => call(orders.createOrder, {
+  user: sv,
+  body: { paymentMethod: 'wallet', pickupSlot: String(slot._id), pickupDate: 'tomorrow', selectedMenuItemIds: [String(dish._id)], ...extra },
+});
+/** Đặt + quầy duyệt → đơn ở trạng thái Đang làm */
+const approvedOrder = async (ctx) => {
+  await fillCart(ctx.sv, [[ctx.dish, 1]]);
+  const r = await placeOrder(ctx.sv, ctx.dish, ctx.slot);
+  await call(approval.approveOrder, { user: ctx.owner, params: { id: String(r.body.order._id) } });
+  return Order.findById(r.body.order._id);
+};
+
+describe('Giỏ hàng (UC-15 / UC-16 / UC-17)', () => {
+  test('ORDER-01 Thêm món và tăng số lượng → giỏ cập nhật đúng', async () => {
+    const { sv, dish } = await setup();
+    await call(cart.addToCart, { user: sv, body: { menuItemId: String(dish._id), quantity: 1 } });
+    const res = await call(cart.addToCart, { user: sv, body: { menuItemId: String(dish._id), quantity: 2 } });
+    expect(res.statusCode).toBe(200);
+    expect((await Cart.findOne({ user: sv._id })).items[0].quantity).toBe(3);
+  });
+  test('ORDER-12 Thêm vượt tồn kho → báo "Kho không đủ"', async () => {
+    const { sv, dish } = await setup({ item: { countInStock: 2 } });
+    const res = await call(cart.addToCart, { user: sv, body: { menuItemId: String(dish._id), quantity: 3 } });
+    expect(res.statusCode).toBe(400);
+  });
+  test('FOOD-06 Món quầy đã tắt (tạm hết) → không thêm được vào giỏ', async () => {
+    const { sv, dish } = await setup({ item: { isAvailable: false } });
+    const res = await call(cart.addToCart, { user: sv, body: { menuItemId: String(dish._id), quantity: 1 } });
+    expect(res.statusCode).toBe(400);
+  });
+  test('ORDER-05 Số lượng 0 hoặc không phải số → từ chối', async () => {
+    const { sv, dish } = await setup();
+    expect((await call(cart.addToCart, { user: sv, body: { menuItemId: String(dish._id), quantity: 0 } })).statusCode).toBe(400);
+    expect((await call(cart.addToCart, { user: sv, body: { menuItemId: String(dish._id), quantity: 'abc' } })).statusCode).toBe(400);
+  });
+  test('ORDER-04 Xoá món khỏi giỏ → món biến mất', async () => {
+    const { sv, dish } = await setup();
+    await fillCart(sv, [[dish, 2]]);
+    const res = await call(cart.removeFromCart, { user: sv, params: { itemId: String(dish._id) } });
+    expect(res.statusCode).toBe(200);
+    expect((await Cart.findOne({ user: sv._id })).items).toHaveLength(0);
+  });
+  test('ORDER-13 Giảm số lượng về 0 → món tự bỏ khỏi giỏ', async () => {
+    const { sv, dish } = await setup();
+    await fillCart(sv, [[dish, 1]]);
+    await call(cart.addToCart, { user: sv, body: { menuItemId: String(dish._id), quantity: -1 } });
+    expect((await Cart.findOne({ user: sv._id })).items).toHaveLength(0);
+  });
+});
+
+describe('Đặt đơn & thanh toán bằng ví (UC-19)', () => {
+  test('PAY-01 Đặt đơn bằng ví → tạo đơn chờ duyệt, ví bị trừ đúng 1 lần', async () => {
+    const { sv, dish, slot } = await setup();
+    await fillCart(sv, [[dish, 2]]);
+    const res = await placeOrder(sv, dish, slot);
+    expect(res.statusCode).toBe(201);
+    expect(res.body.order.paymentStatus).toBe('Paid');
+    expect(res.body.order.approvalStatus).toBe('PENDING');
+    expect((await User.findById(sv._id)).walletBalance).toBe(200000 - 60000);
+  });
+  test('PAY-09 Tiền chia: chủ quầy nhận 95%, nền tảng (admin) nhận 5%', async () => {
+    const { sv, owner, admin, dish, slot } = await setup();
+    await fillCart(sv, [[dish, 2]]);
+    await placeOrder(sv, dish, slot);
+    expect((await User.findById(owner._id)).walletBalance).toBe(57000);
+    expect((await User.findById(admin._id)).walletBalance).toBe(3000);
+  });
+  test('PAY-03 Ví không đủ tiền → không tạo đơn, ví giữ nguyên', async () => {
+    const { sv, dish, slot } = await setup({ balance: 10000 });
+    await fillCart(sv, [[dish, 1]]);
+    const res = await placeOrder(sv, dish, slot);
+    expect(res.statusCode).toBe(400);
+    expect(await Order.countDocuments({})).toBe(0);
+    expect((await User.findById(sv._id)).walletBalance).toBe(10000);
+  });
+  test('ORDER-08 Giỏ trống → không thanh toán được', async () => {
+    const { sv, dish, slot } = await setup();
+    const res = await placeOrder(sv, dish, slot);
+    expect(res.statusCode).toBe(400);
+  });
+  test('ORDER-06 Tổng tiền = giá × số lượng, tính theo giá hiện tại (có giảm giá)', async () => {
+    const { sv, dish, slot } = await setup({ item: { price: 40000, discountPercent: 25 } });
+    await fillCart(sv, [[dish, 2]]);
+    const res = await placeOrder(sv, dish, slot);
+    expect(res.body.order.totalPrice).toBe(60000);
+  });
+  test('PAY-02 Gửi lại cùng mã idempotency → không tạo đơn / trừ tiền lần 2', async () => {
+    const { sv, dish, slot } = await setup();
+    await fillCart(sv, [[dish, 1]]);
+    await placeOrder(sv, dish, slot, { idempotencyKey: 'checkout-abc' });
+    await fillCart(sv, [[dish, 1]]);
+    const again = await placeOrder(sv, dish, slot, { idempotencyKey: 'checkout-abc' });
+    expect(again.body.duplicate).toBe(true);
+    expect(await Order.countDocuments({})).toBe(1);
+    expect((await User.findById(sv._id)).walletBalance).toBe(170000);
+  });
+  test('SLOT-02 Quầy đóng cửa/tạm nghỉ → không đặt được', async () => {
+    const { sv, dish, slot } = await setup({ vendor: { isPaused: true } });
+    await fillCart(sv, [[dish, 1]]);
+    const res = await placeOrder(sv, dish, slot);
+    expect(res.statusCode).toBe(400);
+  });
+  test('ORDER-03 Khung giờ đã đủ sức chứa → không nhận thêm đơn', async () => {
+    const { sv, dish, slot } = await setup({ slot: { maxCapacity: 1 } });
+    const sv2 = await makeUser('student', { walletBalance: 200000 });
+    await fillCart(sv, [[dish, 1]]);
+    await placeOrder(sv, dish, slot);
+    await fillCart(sv2, [[dish, 1]]);
+    const res = await placeOrder(sv2, dish, slot);
+    expect(res.statusCode).toBe(400);
+  });
+  test('ORDER-14 Sinh viên chỉ thấy đơn của chính mình', async () => {
+    const { sv, dish, slot } = await setup();
+    const other = await makeUser('student');
+    await fillCart(sv, [[dish, 1]]);
+    await placeOrder(sv, dish, slot);
+    expect((await call(orders.getMyOrders, { user: sv })).body).toHaveLength(1);
+    expect((await call(orders.getMyOrders, { user: other })).body).toHaveLength(0);
+  });
+});
+
+describe('Quầy duyệt / từ chối đơn (UC-39 / UC-40)', () => {
+  test('VEND-01 Quầy thấy đơn mới trong mục "Chờ duyệt"', async () => {
+    const ctx = await setup();
+    await fillCart(ctx.sv, [[ctx.dish, 1]]);
+    await placeOrder(ctx.sv, ctx.dish, ctx.slot);
+    const res = await call(approval.getVendorOrders, { user: ctx.owner, query: { status: 'awaiting' } });
+    const list = Array.isArray(res.body) ? res.body : res.body.orders;
+    expect(list).toHaveLength(1);
+  });
+  test('VEND-13 Duyệt đơn → chuyển "Đang làm"', async () => {
+    const order = await approvedOrder(await setup());
+    expect(order.approvalStatus).toBe('APPROVED');
+    expect(order.status).toBe('Processing');
+  });
+  test('VEND-14 Từ chối phải có lý do; từ chối → hoàn 100% về ví sinh viên', async () => {
+    const ctx = await setup();
+    await fillCart(ctx.sv, [[ctx.dish, 1]]);
+    const r = await placeOrder(ctx.sv, ctx.dish, ctx.slot);
+    const id = String(r.body.order._id);
+    expect((await call(approval.rejectOrder, { user: ctx.owner, params: { id }, body: { reason: '' } })).statusCode).toBe(400);
+    const res = await call(approval.rejectOrder, { user: ctx.owner, params: { id }, body: { reason: 'Hết nguyên liệu' } });
+    expect(res.statusCode).toBe(200);
+    expect((await User.findById(ctx.sv._id)).walletBalance).toBe(200000);
+  });
+  test('VEND-09 Quầy khác không duyệt / sửa được đơn của quầy này', async () => {
+    const ctx = await setup();
+    const { owner: otherOwner } = await makeVendor();
+    await fillCart(ctx.sv, [[ctx.dish, 1]]);
+    const r = await placeOrder(ctx.sv, ctx.dish, ctx.slot);
+    const res = await call(approval.approveOrder, { user: otherOwner, params: { id: String(r.body.order._id) } });
+    expect([403, 404]).toContain(res.statusCode);
+    expect((await Order.findById(r.body.order._id)).approvalStatus).toBe('PENDING');
+  });
+  test('VEND-15 Duyệt lại đơn đã duyệt → báo đã xử lý (409)', async () => {
+    const ctx = await setup();
+    const order = await approvedOrder(ctx);
+    const res = await call(approval.approveOrder, { user: ctx.owner, params: { id: String(order._id) } });
+    expect(res.statusCode).toBe(409);
+  });
+});
+
+describe('Cập nhật trạng thái & nhận món (UC-22 / UC-41)', () => {
+  test('VEND-02 Đang làm → Sẵn sàng', async () => {
+    const ctx = await setup();
+    const order = await approvedOrder(ctx);
+    const res = await call(orders.updateOrderStatus, { user: ctx.owner, params: { id: String(order._id) }, body: { status: 'Ready' } });
+    expect(res.statusCode).toBe(200);
+    expect((await Order.findById(order._id)).status).toBe('Ready');
+  });
+  test('VEND-12 Không cho chuyển trạng thái sai luồng (Đang làm → Chờ duyệt)', async () => {
+    const ctx = await setup();
+    const order = await approvedOrder(ctx);
+    const res = await call(orders.updateOrderStatus, { user: ctx.owner, params: { id: String(order._id) }, body: { status: 'Pending' } });
+    expect(res.statusCode).toBe(400);
+  });
+  test('PICK-02 Nhập đúng OTP → hoàn thành đơn, trừ kho & cộng số đã bán', async () => {
+    const ctx = await setup();
+    const order = await approvedOrder(ctx);
+    const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { otpCode: order.otpCode } });
+    expect(res.statusCode).toBe(200);
+    expect((await Order.findById(order._id)).status).toBe('Completed');
+    const dish = await MenuItem.findById(ctx.dish._id);
+    expect([dish.countInStock, dish.totalSold]).toEqual([19, 1]);
+  });
+  test('PICK-08 Quét mã QR (mã đơn) → hoàn thành đơn', async () => {
+    const ctx = await setup();
+    const order = await approvedOrder(ctx);
+    const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: `SLOTHUB:${order._id}` } });
+    expect(res.statusCode).toBe(200);
+  });
+  test('PICK-03 Nhập sai OTP → không nhận được món', async () => {
+    const ctx = await setup();
+    const order = await approvedOrder(ctx);
+    const wrong = order.otpCode === '1111' ? '2222' : '1111';
+    const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { otpCode: wrong } });
+    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    expect((await Order.findById(order._id)).status).toBe('Processing');
+  });
+  test('PICK-04 Quét lại mã đã dùng → không hoàn thành lần 2, không trừ kho lần 2', async () => {
+    const ctx = await setup();
+    const order = await approvedOrder(ctx);
+    await call(orders.verifyVendorPickup, { user: ctx.owner, body: { otpCode: order.otpCode } });
+    const again = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: String(order._id) } });
+    expect(again.body.alreadyCompleted).toBe(true);
+    expect((await MenuItem.findById(ctx.dish._id)).countInStock).toBe(19);
+  });
+  test('PICK-05 Quầy khác quét mã của đơn này → bị từ chối', async () => {
+    const ctx = await setup();
+    const order = await approvedOrder(ctx);
+    const { owner: otherOwner } = await makeVendor();
+    const res = await call(orders.verifyVendorPickup, { user: otherOwner, body: { qrData: String(order._id) } });
+    expect(res.statusCode).toBe(403);
+  });
+  test('PICK-09 Đơn chưa được duyệt → không giao món', async () => {
+    const ctx = await setup();
+    await fillCart(ctx.sv, [[ctx.dish, 1]]);
+    const r = await placeOrder(ctx.sv, ctx.dish, ctx.slot);
+    const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: String(r.body.order._id) } });
+    expect(res.statusCode).toBe(400);
+  });
+  test('VEND-03b Mã đã quá hạn → không nhận món', async () => {
+    const ctx = await setup();
+    const order = await approvedOrder(ctx);
+    await Order.updateOne({ _id: order._id }, { pickupCodeExpiresAt: new Date(Date.now() - 60 * 1000) });
+    const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: String(order._id) } });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.expired).toBe(true);
+  });
+});
+
+describe('Sinh viên huỷ đơn theo chính sách hoàn tiền', () => {
+  test('ORDER-09 Huỷ đơn đặt cho ngày mai (≥ 4 giờ trước) → hoàn 100%, trạng thái Đã huỷ', async () => {
+    const ctx = await setup();
+    await fillCart(ctx.sv, [[ctx.dish, 1]]);
+    const r = await placeOrder(ctx.sv, ctx.dish, ctx.slot);
+    const res = await call(orders.cancelMyOrder, { user: ctx.sv, params: { id: String(r.body.order._id) }, body: { reason: 'Đổi ý' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.refundPercent).toBe(100);
+    expect((await Order.findById(r.body.order._id)).status).toBe('Cancelled');
+    expect((await User.findById(ctx.sv._id)).walletBalance).toBe(200000);
+  });
+  test('ORDER-15 Không huỷ được đơn của người khác', async () => {
+    const ctx = await setup();
+    const other = await makeUser('student');
+    await fillCart(ctx.sv, [[ctx.dish, 1]]);
+    const r = await placeOrder(ctx.sv, ctx.dish, ctx.slot);
+    const res = await call(orders.cancelMyOrder, { user: other, params: { id: String(r.body.order._id) } });
+    expect(res.statusCode).toBe(403);
+  });
+  test('ORDER-16 Đơn đã hoàn thành → không huỷ được', async () => {
+    const ctx = await setup();
+    const order = await approvedOrder(ctx);
+    await call(orders.verifyVendorPickup, { user: ctx.owner, body: { otpCode: order.otpCode } });
+    const res = await call(orders.cancelMyOrder, { user: ctx.sv, params: { id: String(order._id) } });
+    expect(res.statusCode).toBe(400);
+  });
+});
