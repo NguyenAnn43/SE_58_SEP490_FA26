@@ -147,6 +147,38 @@ const notifyVendorPayoutConfirmed = async (req, transaction, vendorUser) => {
     }
 };
 
+/** Admin từ chối lệnh rút doanh thu → báo chủ quầy (popup realtime + mục Thông báo), tiền đã hoàn lại ví */
+const notifyVendorPayoutRejected = async (req, transaction, vendorUser) => {
+    try {
+        if (!vendorUser?._id && !vendorUser?.id) return null;
+        const ownerId = vendorUser._id || vendorUser.id;
+
+        const amount = Number(transaction.amount || 0).toLocaleString('vi-VN');
+        const noteLine = transaction.adminNote ? ` Lý do: ${transaction.adminNote}.` : '';
+
+        const noti = await Notification.create({
+            audience: 'vendor',
+            recipientId: ownerId,
+            transactionId: transaction._id,
+            title: 'Lệnh rút doanh thu bị từ chối',
+            message: `Admin đã từ chối lệnh rút ${amount}đ.${noteLine} Số tiền đã được hoàn lại vào ví quầy.`,
+            type: 'PAYOUT_REJECTED',
+            actionLink: 'wallet',
+            isRead: false,
+        });
+
+        const io = req?.app?.get('socketio');
+        if (io) {
+            const payload = typeof noti.toObject === 'function' ? noti.toObject() : noti;
+            io.emit(`vendor_notification_${String(ownerId)}`, payload);
+        }
+        return noti;
+    } catch (err) {
+        console.error('[notifyVendorPayoutRejected]', err.message);
+        return null;
+    }
+};
+
 /**
  * Thông báo cho chủ quầy về GÓI ĂN (mua / xếp ngày / dời / huỷ / bữa hôm nay).
  * sub: MealPlanSubscription — có sẵn vendor, vendorName. Không ném lỗi.
@@ -208,4 +240,4 @@ const notifyVendorNewStallReview = async (req, vendorId, review, student) => {
     }
 };
 
-module.exports = { notifyVendorNewOrder, notifyVendorNewReview, notifyVendorNewStallReview, buildNewOrderSpeakText, notifyVendorPayoutConfirmed, notifyVendorMealPlan };
+module.exports = { notifyVendorNewOrder, notifyVendorNewReview, notifyVendorNewStallReview, buildNewOrderSpeakText, notifyVendorPayoutConfirmed, notifyVendorPayoutRejected, notifyVendorMealPlan };

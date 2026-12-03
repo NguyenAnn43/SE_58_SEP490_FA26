@@ -2,6 +2,7 @@
 // (controllers/transactionController, controllers/userController)
 const User = require('../../models/User');
 const Transaction = require('../../models/Transaction');
+const Notification = require('../../models/Notification');
 const tx = require('../../controllers/transactionController');
 const userCtl = require('../../controllers/userController');
 const { useTestDb } = require('../helpers/db');
@@ -100,6 +101,39 @@ describe('Rút tiền (UC-25)', () => {
     const res = await call(tx.requestTransaction, { user: owner, body: { type: 'WITHDRAW', amount: 50000 } });
     expect(res.statusCode).toBe(201);
     expect(res.body.transaction.type).toBe('PAYOUT');
+  });
+  test('WAL-22 Admin duyệt lệnh rút của quầy → chủ quầy nhận thông báo đã chuyển khoản', async () => {
+    const admin = await makeUser('admin');
+    const { owner } = await makeVendor({}, { walletBalance: 80000, bankAccount: bank });
+    const r = await call(tx.requestTransaction, { user: owner, body: { type: 'WITHDRAW', amount: 50000 } });
+    const res = await call(tx.updateTransactionStatus, {
+      user: admin, params: { id: r.body.transaction._id }, body: { status: 'SUCCESS', transferRef: 'FT123' },
+    });
+    expect(res.statusCode).toBe(200);
+    const noti = await Notification.findOne({ recipientId: owner._id, type: 'PAYOUT_CONFIRMED' });
+    expect(noti).not.toBeNull();
+    expect(noti.message).toContain('FT123');
+    expect((await User.findById(owner._id)).walletBalance).toBe(30000);
+  });
+  test('WAL-23 Admin từ chối lệnh rút của quầy → hoàn ví + chủ quầy nhận thông báo bị từ chối', async () => {
+    const admin = await makeUser('admin');
+    const { owner } = await makeVendor({}, { walletBalance: 80000, bankAccount: bank });
+    const r = await call(tx.requestTransaction, { user: owner, body: { type: 'WITHDRAW', amount: 50000 } });
+    const res = await call(tx.updateTransactionStatus, {
+      user: admin, params: { id: r.body.transaction._id }, body: { status: 'FAILED' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect((await User.findById(owner._id)).walletBalance).toBe(80000);
+    const noti = await Notification.findOne({ recipientId: owner._id, type: 'PAYOUT_REJECTED' });
+    expect(noti).not.toBeNull();
+    expect(noti.audience).toBe('vendor');
+  });
+  test('WAL-24 Admin từ chối lệnh rút của sinh viên → sinh viên nhận thông báo', async () => {
+    const admin = await makeUser('admin');
+    const sv = await makeUser('student', { walletBalance: 50000, bankAccount: bank });
+    const r = await call(tx.requestTransaction, { user: sv, body: { type: 'WITHDRAW', amount: 30000 } });
+    await call(tx.updateTransactionStatus, { user: admin, params: { id: r.body.transaction._id }, body: { status: 'FAILED' } });
+    expect(await Notification.exists({ recipientId: sv._id, type: 'WITHDRAW_REJECTED' })).toBeTruthy();
   });
 });
 
