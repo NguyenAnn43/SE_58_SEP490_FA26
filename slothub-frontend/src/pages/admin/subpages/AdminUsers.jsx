@@ -1,12 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../../api/axios';
 import { appConfirm } from '../../../utils/appAlert';
-import { Users, Trash2, ShieldCheck, Mail, Wallet, Loader2, Search, Edit, Phone } from 'lucide-react';
+import { Users, Trash2, ShieldCheck, Mail, Wallet, Loader2, Search, Edit, Phone, Store } from 'lucide-react';
 import UserAvatar from '../../../components/UserAvatar';
+
+const isVendorRole = (role) => role === 'vendor' || role === 'vendor_owner';
+
+/** 2 tab: Người dùng (sinh viên + admin) và Người bán hàng (chủ quầy) */
+const TABS = [
+  { key: 'users', label: 'Người dùng', icon: Users, match: (u) => !isVendorRole(u.role) },
+  { key: 'vendors', label: 'Người bán hàng', icon: Store, match: (u) => isVendorRole(u.role) },
+];
 
 const AdminUsers = () => {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState('users');
   const [searchTerm, setSearchTerm] = useState('');
   const [updatingId, setUpdatingId] = useState(null); // Trạng thái loading cho từng dòng
 
@@ -58,7 +67,9 @@ const AdminUsers = () => {
     }
   };
 
+  const activeTab = TABS.find((t) => t.key === tab) || TABS[0];
   const filteredUsers = users.filter((u) => {
+    if (!activeTab.match(u)) return false;
     const q = searchTerm.toLowerCase().trim();
     if (!q) return true;
     return (
@@ -83,11 +94,31 @@ const AdminUsers = () => {
         </div>
         <div className="relative w-full md:w-80">
           <input
-            type="text" placeholder="Tìm tên, email hoặc SĐT..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)}
+            type="text" placeholder={`Tìm ${activeTab.label.toLowerCase()} theo tên, email, SĐT...`} value={searchTerm} onChange={e => setSearchTerm(e.target.value)}
             className="w-full bg-[var(--portal-input-bg)] border border-[var(--portal-border)] rounded-full py-2.5 pl-10 pr-4 text-sm text-[var(--portal-text)] focus:border-[#F27124] focus:ring-1 focus:ring-[#F27124] outline-none transition-all"
           />
           <Search className="absolute left-3.5 top-2.5 portal-muted" size={16} />
         </div>
+      </div>
+
+      {/* TAB: NGƯỜI DÙNG / NGƯỜI BÁN HÀNG */}
+      <div className="flex gap-2 px-6 py-3 border-b border-[var(--portal-border)]">
+        {TABS.map((t) => {
+          const Icon = t.icon;
+          const count = users.filter(t.match).length;
+          const active = t.key === tab;
+          return (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setTab(t.key)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-black transition-colors ${active ? 'bg-[#F27124] text-white' : 'bg-[var(--portal-surface)] portal-muted hover:text-[var(--portal-text)]'}`}
+            >
+              <Icon size={16} /> {t.label}
+              <span className={`text-xs px-1.5 py-0.5 rounded-md ${active ? 'bg-white/25' : 'bg-[var(--portal-input-bg)]'}`}>{count}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* BẢNG DỮ LIỆU */}
@@ -188,7 +219,7 @@ const AdminUsers = () => {
                 <td colSpan="6" className="text-center p-12">
                   <div className="flex flex-col items-center justify-center portal-muted">
                     <ShieldCheck size={48} className="mb-3 opacity-20" />
-                    <p className="font-medium text-lg">Không tìm thấy tài khoản nào!</p>
+                    <p className="font-medium text-lg">Không tìm thấy {activeTab.label.toLowerCase()} nào!</p>
                   </div>
                 </td>
               </tr>
