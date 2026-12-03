@@ -148,6 +148,19 @@ const issueVoucherFromReward = async (req, reward, post) => {
         return null;
     }
 
+    // Giành quyền tặng một cách nguyên tử: 2 lượt vote / bình luận đến cùng lúc
+    // chỉ một request chuyển được sang 'issued' → không bao giờ tặng 2 voucher cho cùng 1 bài
+    const previousStatus = reward.status;
+    const claimed = await ForumPostReward.findOneAndUpdate(
+        { _id: reward._id, status: { $ne: 'issued' } },
+        { $set: { status: 'issued', issuedAt: new Date() } },
+        { returnDocument: 'after' }
+    );
+    if (!claimed) {
+        reward.status = 'issued';
+        return null;
+    }
+
     let code;
     let codeExists = true;
     while (codeExists) {
@@ -172,12 +185,18 @@ const issueVoucherFromReward = async (req, reward, post) => {
         status: 'active',
         expiresAt
     });
-    await voucher.save();
+    try {
+        await voucher.save();
+    } catch (err) {
+        // Tạo voucher lỗi → trả lại trạng thái cũ để lần tương tác sau / quầy bấm tay tặng lại được
+        await ForumPostReward.updateOne({ _id: reward._id }, { $set: { status: previousStatus, issuedAt: null } });
+        throw err;
+    }
 
+    await ForumPostReward.updateOne({ _id: reward._id }, { $set: { voucherIssued: voucher._id } });
     reward.status = 'issued';
     reward.voucherIssued = voucher._id;
-    reward.issuedAt = new Date();
-    await reward.save();
+    reward.issuedAt = claimed.issuedAt;
 
     try {
         const vendorDoc = await Vendor.findById(reward.vendor).select('name');
@@ -196,8 +215,9 @@ const issueVoucherFromReward = async (req, reward, post) => {
 
 /**
  * Checks and updates forum rewards eligibility when interaction count changes.
- * @param {Object} req 
- * @param {String} postId 
+ * Khi bài đạt ngưỡng tương tác và quầy đang bật quy tắc voucher → tự động tặng voucher cho tác giả.
+ * @param {Object} req
+ * @param {String} postId
  * @returns {Promise<void>}
  */
 const checkForumRewardsForPost = async (req, postId) => {
@@ -217,6 +237,17 @@ const checkForumRewardsForPost = async (req, postId) => {
             if (reward.status === 'pending') {
                 reward.status = 'eligible';
                 await reward.save();
+            }
+            // Tự tặng voucher (quầy tắt quy tắc thì không tự tặng — quầy vẫn tặng tay được)
+            if (reward.status === 'eligible') {
+                const ruleActive = await VendorForumRule.exists({ vendor: post.vendor, isActive: true });
+                if (ruleActive) {
+                    try {
+                        await issueVoucherFromReward(req, reward, post);
+                    } catch (err) {
+                        console.error('[auto issue forum voucher]', err.message);
+                    }
+                }
             }
         } else {
             if (reward.status === 'eligible') {
