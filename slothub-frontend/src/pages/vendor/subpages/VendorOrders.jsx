@@ -8,7 +8,10 @@ import {
 const vnd = (n) => `${Number(n || 0).toLocaleString('vi-VN')}đ`;
 const shortCode = (id) => `#${String(id).slice(-6).toUpperCase()}`;
 
-/** Nhãn hiển thị — đơn Pending tách thành "Chờ duyệt" (đã trả) và "Chờ thanh toán" (payOS chưa trả) */
+/**
+ * Nhãn hiển thị — đơn Pending tách thành "Chờ duyệt" (đã trả) và "unpaid" (payOS chưa trả).
+ * Đơn "unpaid" bị ẩn khỏi trang quầy: khách chưa trả tiền nên quầy không cần (và không thể) xử lý.
+ */
 const displayStatus = (o) => {
   if (o.status === 'Pending') return o.paymentStatus === 'Paid' ? 'awaiting' : 'unpaid';
   return String(o.status || '').toLowerCase();
@@ -70,13 +73,11 @@ const FILTERS = [
   { key: 'completed', label: 'Đã nhận món' },
   { key: 'rejected', label: 'Từ chối' },
   { key: 'cancelled', label: 'Đã huỷ' },
-  { key: 'unpaid', label: 'Chờ thanh toán' },
   { key: 'all', label: 'Tất cả' },
 ];
 
 const STATUS_META = {
   awaiting: { label: 'Chờ duyệt', cls: 'bg-yellow-500/10 text-yellow-600 border-yellow-500/30' },
-  unpaid: { label: 'Chờ khách thanh toán', cls: 'bg-gray-500/10 text-gray-500 border-gray-500/20' },
   processing: { label: 'Đang làm', cls: 'bg-blue-500/10 text-blue-500 border-blue-500/20' },
   ready: { label: 'Sẵn sàng', cls: 'bg-purple-500/10 text-purple-500 border-purple-500/20' },
   completed: { label: 'Đã nhận món', cls: 'bg-green-500/10 text-green-600 border-green-500/20' },
@@ -107,7 +108,8 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
   const fetchOrders = useCallback(async () => {
     try {
       const res = await api.get('/orders/vendor/my-orders');
-      setOrders(res.data);
+      // Bỏ đơn payOS khách chưa thanh toán — không hiện ở bất kỳ tab nào (kể cả "Tất cả")
+      setOrders((res.data || []).filter((o) => displayStatus(o) !== 'unpaid'));
     } catch (err) {
       appAlert(err.response?.data?.message || 'Không tải được đơn hàng', { type: 'error' });
     } finally {
