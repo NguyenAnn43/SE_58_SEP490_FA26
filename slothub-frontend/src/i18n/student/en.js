@@ -53,7 +53,7 @@ const en = {
     soldOut: 'Sold out',
     categories: 'Categories',
     bannerTag: 'SlotHub · Canteen',
-    bannerTitle: 'Order by time slot',
+    bannerTitle: 'Order by',
     bannerTitleHighlight: 'time slot',
     bannerDesc: 'Pick a stall, browse menu by time window — pickup time is chosen at checkout.',
     selectStall: 'Choose stall',

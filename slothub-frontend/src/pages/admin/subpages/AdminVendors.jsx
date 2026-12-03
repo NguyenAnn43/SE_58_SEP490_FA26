@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import api from '../../../api/axios';
 import UserAvatar from '../../../components/UserAvatar';
 import {
-  Store, Mail, Wallet, Loader2, Search, ArrowDownToLine, CheckCircle, XCircle,
+  Store, Mail, Wallet, Loader2, Search, Trash2, CheckCircle, XCircle,
   Calendar, ShieldAlert, Clock, Phone, UtensilsCrossed, FileText, Image as ImageIcon,
   CircleDot, ShoppingBag
 } from 'lucide-react';
@@ -350,10 +350,10 @@ const AdminVendors = () => {
                         <button
                           type="button"
                           onClick={() => handleDemote(vendor.owner?._id, vendor.name)}
-                          className="p-2.5 portal-muted hover:text-orange-400 hover:bg-orange-500/10 rounded-xl transition-all border border-[var(--portal-border)]"
-                          title="Chuyển chủ quầy về Khách hàng"
+                          className="p-2.5 portal-muted hover:text-red-400 hover:bg-red-500/10 rounded-xl transition-all border border-[var(--portal-border)]"
+                          title="Tước quyền gian hàng (chuyển chủ quầy về Khách hàng)"
                         >
-                          <ArrowDownToLine size={18} />
+                          <Trash2 size={18} />
                         </button>
                       </div>
                     </div>

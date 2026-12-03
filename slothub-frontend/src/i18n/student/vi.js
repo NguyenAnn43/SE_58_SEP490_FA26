@@ -53,7 +53,7 @@ const vi = {
     soldOut: 'Hết món',
     categories: 'Danh mục',
     bannerTag: 'SlotHub · Canteen',
-    bannerTitle: 'Đặt món theo slot giờ',
+    bannerTitle: 'Đặt món theo',
     bannerTitleHighlight: 'slot giờ',
     bannerDesc: 'Chọn quầy, xem menu theo khung giờ — giờ nhận món chọn khi thanh toán.',
     selectStall: 'Chọn quầy',

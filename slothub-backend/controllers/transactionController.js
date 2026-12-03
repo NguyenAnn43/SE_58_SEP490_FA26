@@ -2,7 +2,7 @@ const Transaction = require('../models/Transaction');
 const User = require('../models/User');
 const Vendor = require('../models/Vendor');
 const { notifyAdmin } = require('../utils/adminNotify');
-const { notifyVendorPayoutConfirmed } = require('../utils/vendorNotify');
+const { notifyVendorPayoutConfirmed, notifyVendorPayoutRejected } = require('../utils/vendorNotify');
 const { logStudentWallet, logAudit, notifyStudent } = require('../utils/persistence');
 const { studentHasBankAccount } = require('../utils/studentBankAccount');
 
@@ -246,6 +246,20 @@ const updateTransactionStatus = async (req, res) => {
                     type: 'WITHDRAW_CONFIRMED',
                 });
             }
+        } else if (status === 'FAILED') {
+            // Từ chối lệnh rút → báo người rút biết tiền đã hoàn lại ví
+            if (transaction.type === 'PAYOUT') {
+                await notifyVendorPayoutRejected(req, transaction, user);
+            } else if (transaction.type === 'WITHDRAW') {
+                const amount = Number(transaction.amount || 0).toLocaleString('vi-VN');
+                const noteLine = transaction.adminNote ? ` Lý do: ${transaction.adminNote}.` : '';
+                await notifyStudent(req, {
+                    userId: user._id,
+                    title: 'Yêu cầu rút tiền bị từ chối',
+                    message: `Admin đã từ chối yêu cầu rút ${amount}đ.${noteLine} Số tiền đã được hoàn lại vào ví SlotHub.`,
+                    type: 'WITHDRAW_REJECTED',
+                });
+            }
         }
 
         await logAudit({
@@ -264,7 +278,11 @@ const updateTransactionStatus = async (req, res) => {
                     : transaction.type === 'WITHDRAW'
                         ? 'Đã duyệt và gửi thông báo xác nhận chuyển khoản cho sinh viên!'
                         : 'Đã PHÊ DUYỆT lệnh tiền!')
-                : 'Đã TỪ CHỐI lệnh tiền!',
+                : (transaction.type === 'PAYOUT'
+                    ? 'Đã TỪ CHỐI lệnh rút, hoàn tiền vào ví và báo cho chủ quầy!'
+                    : transaction.type === 'WITHDRAW'
+                        ? 'Đã TỪ CHỐI lệnh rút, hoàn tiền vào ví và báo cho sinh viên!'
+                        : 'Đã TỪ CHỐI lệnh tiền!'),
             transaction,
         });
     } catch (error) {

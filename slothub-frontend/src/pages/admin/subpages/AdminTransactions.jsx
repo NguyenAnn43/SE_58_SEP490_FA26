@@ -4,6 +4,8 @@ import { appConfirm, appAlert } from '../../../utils/appAlert';
 import { CheckCircle, XCircle, Clock, ArrowLeftRight, QrCode, Building, CreditCard, User, Send } from 'lucide-react';
 
 const isPayosDeposit = (tx) => tx.type === 'DEPOSIT' && tx.paymentMethod === 'PAYOS';
+/** Lệnh rút có TK ngân hàng → admin duyệt trong hộp thoại QR (chỉ hiện 2 nút: QR + Từ chối) */
+const isBankWithdrawal = (tx) => (tx.type === 'WITHDRAW' || tx.type === 'PAYOUT') && !!tx.bankInfo;
 
 const getTxLabel = (tx) => {
   if (isPayosDeposit(tx)) return { text: 'Nạp tiền (payOS, tự động)', class: 'bg-blue-500/10 text-blue-400 border border-blue-500/20' };
@@ -43,7 +45,10 @@ const AdminTransactions = () => {
 
   const handleAction = async (id, actionStatus, extra = {}) => {
     const actionName = actionStatus === 'SUCCESS' ? 'DUYỆT' : 'TỪ CHỐI';
-    if (!(await appConfirm(`Bạn có chắc chắn muốn ${actionName} lệnh này?`))) return;
+    const rejectHint = actionStatus === 'FAILED' && extra.isWithdrawal
+      ? ' Số tiền sẽ được hoàn lại ví và người rút nhận được thông báo.'
+      : '';
+    if (!(await appConfirm(`Bạn có chắc chắn muốn ${actionName} lệnh này?${rejectHint}`))) return;
 
     setSubmitting(true);
     try {
@@ -175,17 +180,18 @@ const AdminTransactions = () => {
                       <span className="portal-muted text-xs font-bold">Tự động qua payOS</span>
                     ) : tx.status === 'PENDING' ? (
                       <div className="flex justify-center gap-2">
-                        {/* 🌟 NẾU LÀ RÚT TIỀN: Nút QR Code để quét thanh toán cho Sinh viên */}
-                        {(tx.type === 'WITHDRAW' || tx.type === 'PAYOUT') && tx.bankInfo && (
-                          <button onClick={() => { setTransferRef(''); setAdminNote(''); setQrModalTx(tx); }} className="p-2 bg-orange-500/10 text-[#F27124] hover:bg-[#F27124] hover:text-[var(--portal-text)] rounded-xl transition-all" title="Quét mã chuyển tiền">
+                        {/* RÚT TIỀN: quét QR chuyển khoản rồi duyệt ngay trong hộp thoại QR */}
+                        {isBankWithdrawal(tx) ? (
+                          <button onClick={() => { setTransferRef(''); setAdminNote(''); setQrModalTx(tx); }} className="p-2 bg-orange-500/10 text-[#F27124] hover:bg-[#F27124] hover:text-[var(--portal-text)] rounded-xl transition-all" title="Quét mã QR chuyển tiền & duyệt">
                             <QrCode size={16} />
                           </button>
+                        ) : (
+                          /* NẠP TIỀN (hoặc lệnh rút thiếu TK ngân hàng): bấm Duyệt */
+                          <button onClick={() => handleApproveClick(tx)} className="p-2 bg-green-500/10 text-green-400 hover:bg-green-500 hover:text-[var(--portal-text)] rounded-xl transition-all" title="Duyệt cấp tiền">
+                            <CheckCircle size={16} />
+                          </button>
                         )}
-                        {/* NẾU LÀ NẠP TIỀN HOẶC ĐÃ QUÉT XONG: Bấm Duyệt */}
-                        <button onClick={() => handleApproveClick(tx)} className="p-2 bg-green-500/10 text-green-400 hover:bg-green-500 hover:text-[var(--portal-text)] rounded-xl transition-all" title="Duyệt cấp tiền">
-                          <CheckCircle size={16} />
-                        </button>
-                        <button onClick={() => handleAction(tx._id, 'FAILED')} className="p-2 bg-red-500/10 text-red-400 hover:bg-red-50 hover:text-[var(--portal-text)] rounded-xl transition-all" title="Từ chối / Trả tiền">
+                        <button onClick={() => handleAction(tx._id, 'FAILED', { isWithdrawal: tx.type === 'WITHDRAW' || tx.type === 'PAYOUT' })} className="p-2 bg-red-500/10 text-red-400 hover:bg-red-50 hover:text-[var(--portal-text)] rounded-xl transition-all" title="Từ chối / Trả tiền">
                           <XCircle size={16} />
                         </button>
                       </div>
@@ -285,7 +291,7 @@ const AdminTransactions = () => {
               className="w-full bg-green-500 hover:bg-green-600 font-black py-3.5 rounded-xl transition-all shadow-lg shadow-green-500/20 active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2"
             >
               <Send size={18} />
-              {submitting ? 'Đang xử lý...' : 'ĐÃ CHUYỂN & GỬI XÁC NHẬN CHO QUẦY'}
+              {submitting ? 'Đang xử lý...' : `ĐÃ CHUYỂN & GỬI XÁC NHẬN CHO ${qrModalTx.type === 'PAYOUT' ? 'QUẦY' : 'SINH VIÊN'}`}
             </button>
           </div>
         </div>

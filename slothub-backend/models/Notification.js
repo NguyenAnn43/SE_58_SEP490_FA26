@@ -29,6 +29,8 @@ const notificationSchema = new mongoose.Schema({
             'DEPOSIT', 'WITHDRAW', 'PAYOUT', 'NEW_VENDOR', 'NEW_USER', 'NEW_ORDER',
             'NEW_REVIEW', 'REPORT', 'SYSTEM', 'ORDER_READY', 'ORDER_COMPLETED', 'PICKUP',
             'PAYOUT_CONFIRMED', 'WITHDRAW_CONFIRMED',
+            // Admin từ chối lệnh rút → tiền đã hoàn lại ví
+            'PAYOUT_REJECTED', 'WITHDRAW_REJECTED',
             // Duyệt / từ chối đơn + hoàn tiền
             'ORDER_APPROVED', 'ORDER_REJECTED', 'REFUND_SUCCESS', 'REFUND_FAILED',
             // Gói ăn tuần / tháng

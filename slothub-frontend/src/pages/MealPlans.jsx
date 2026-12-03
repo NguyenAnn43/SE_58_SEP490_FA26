@@ -44,11 +44,10 @@ const RulesBox = ({ rules, plan }) => {
 };
 
 /** Hộp thoại mua gói */
-const BuyModal = ({ plan, rules, slots, balance, onClose, onDone }) => {
+const BuyModal = ({ plan, rules, balance, onClose, onDone }) => {
   const q = plan.quote;
   const earliest = rules.earliestDate;
   const [startDate, setStartDate] = useState(earliest);
-  const [slotId, setSlotId] = useState('');
   const [picked, setPicked] = useState([]);
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -59,18 +58,16 @@ const BuyModal = ({ plan, rules, slots, balance, onClose, onDone }) => {
 
   const vOpen = plan.vendor?.openTime || '00:00';
   const vClose = plan.vendor?.closeTime || '23:59';
-  const usableSlots = slots.filter((s) => s.startTime >= vOpen && s.endTime <= vClose);
 
   const toggle = (d) => setPicked((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : prev.length >= q.meals ? prev : [...prev, d].sort()));
   const pickWeekdays = () => setPicked(days.filter((d) => ![0, 6].includes(weekdayOf(d))).slice(0, q.meals));
 
   const submit = async () => {
-    if (!slotId) return appAlert('Vui lòng chọn khung giờ nhận món.', { type: 'warning' });
     if (!agree) return appAlert('Vui lòng đọc và đồng ý quy định gói ăn.', { type: 'warning' });
     setBusy(true);
     try {
       const res = await api.post(`/meal-plans/${plan._id}/subscribe`, {
-        pickupSlotId: slotId, startDate, dates: picked, agreeTerms: true, idempotencyKey: idemKey,
+        startDate, dates: picked, agreeTerms: true, idempotencyKey: idemKey,
       });
       await appAlert(res.data.message, { type: 'success', title: 'Mua gói thành công' });
       onDone();
@@ -99,14 +96,13 @@ const BuyModal = ({ plan, rules, slots, balance, onClose, onDone }) => {
             <input type="date" min={earliest} value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full border border-gray-200 rounded-xl px-3 py-2.5" />
             <span className="text-[11px] text-gray-400">Dùng đến {fmtDate(days[days.length - 1])}</span>
           </label>
-          <label className="space-y-1">
-            <span className="text-sm font-bold text-gray-700">Khung giờ nhận món (mọi ngày)</span>
-            <select value={slotId} onChange={(e) => setSlotId(e.target.value)} className="w-full border border-gray-200 rounded-xl px-3 py-2.5 bg-white">
-              <option value="">— Chọn khung giờ —</option>
-              {usableSlots.map((s) => <option key={s._id} value={s._id}>{s.startTime} – {s.endTime}</option>)}
-            </select>
-            <span className="text-[11px] text-gray-400">Giờ quầy: {vOpen} – {vClose}</span>
-          </label>
+          <div className="space-y-1">
+            <span className="text-sm font-bold text-gray-700">Giờ nhận món (mọi ngày)</span>
+            <p className="w-full border border-gray-100 bg-gray-50 rounded-xl px-3 py-2.5 font-bold text-gray-800 flex items-center gap-1.5">
+              <Clock size={15} className="text-[#F27124]" /> {vOpen} – {vClose}
+            </p>
+            <span className="text-[11px] text-gray-400">Đến quầy lấy món bất kỳ lúc nào trong giờ mở cửa.</span>
+          </div>
         </div>
 
         <div className="space-y-2">
@@ -149,7 +145,7 @@ const BuyModal = ({ plan, rules, slots, balance, onClose, onDone }) => {
             <p className="text-2xl font-black text-[#F27124]">{vnd(q.total)} <span className="text-xs font-bold text-green-600">tiết kiệm {vnd(q.saving)}</span></p>
             <p className={`text-xs font-bold flex items-center gap-1 ${balance >= q.total ? 'text-gray-500' : 'text-red-500'}`}><Wallet size={12} /> Ví: {vnd(balance)}{balance < q.total ? ' — không đủ' : ''}</p>
           </div>
-          <button type="button" disabled={busy || !agree || !slotId || balance < q.total} onClick={submit}
+          <button type="button" disabled={busy || !agree || balance < q.total} onClick={submit}
             className="bg-[#F27124] hover:bg-[#D95F1B] disabled:opacity-40 text-white font-black px-6 py-3 rounded-xl flex items-center justify-center gap-2">
             {busy && <Loader2 size={18} className="animate-spin" />} THANH TOÁN BẰNG VÍ
           </button>
@@ -215,11 +211,166 @@ const DateModal = ({ sub, meal, mode, onClose, onDone }) => {
   );
 };
 
+/** Màu ô lịch theo trạng thái bữa */
+const CAL_CELL = {
+  SCHEDULED: 'bg-blue-50 border-blue-200 text-blue-800 hover:border-blue-400',
+  ORDERED: 'bg-green-50 border-green-200 text-green-800 hover:border-green-400',
+  REFUNDED: 'bg-gray-100 border-gray-200 text-gray-500 hover:border-gray-400',
+  FORFEITED: 'bg-gray-100 border-gray-200 text-gray-500 hover:border-gray-400',
+};
+const CAL_LEGEND = [
+  { key: 'SCHEDULED', dot: 'bg-blue-400' },
+  { key: 'ORDERED', dot: 'bg-green-500' },
+  { key: 'REFUNDED', dot: 'bg-gray-400' },
+];
+const CAL_WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+/** Ngày hôm nay theo giờ VN, dạng 'YYYY-MM-DD' */
+const vnTodayKey = () => new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+/** Nút thao tác cho một bữa (dời / chọn ngày / xem mã) */
+const MealActions = ({ sub, meal, active, onPostpone, onSchedule, navigate }) => (
+  <>
+    {active && meal.status === 'SCHEDULED' && (
+      meal.canPostpone
+        ? <button type="button" onClick={() => onPostpone(sub, meal)} className="text-xs font-bold px-3 py-1.5 rounded-lg bg-orange-50 text-[#D95F1B] flex items-center gap-1"><RotateCcw size={12} /> Dời</button>
+        : <span className="text-[10px] text-gray-400 flex items-center gap-1"><Clock size={12} /> Hết hạn dời</span>
+    )}
+    {active && meal.status === 'UNSCHEDULED' && (
+      <button type="button" onClick={() => onSchedule(sub, meal)} className="text-xs font-bold px-3 py-1.5 rounded-lg bg-[#F27124] text-white">Chọn ngày</button>
+    )}
+    {meal.status === 'ORDERED' && (
+      <button type="button" onClick={() => navigate('/orders')} className="text-xs font-bold px-3 py-1.5 rounded-lg bg-green-50 text-green-700 flex items-center gap-1"><CheckCircle2 size={12} /> Mã nhận món</button>
+    )}
+  </>
+);
+
+/** Nhãn phụ của một bữa (giá lẻ, tự dời, tiền hoàn) */
+const MealTags = ({ meal }) => {
+  const ms = MEAL_STATUS[meal.status] || MEAL_STATUS.SCHEDULED;
+  return (
+    <div className="flex flex-wrap gap-1">
+      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${ms.cls}`}>{ms.label}</span>
+      {meal.discountLost && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-red-50 text-red-600 border-red-100">Giá lẻ</span>}
+      {meal.autoMovedCount > 0 && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-gray-50 text-gray-500 border-gray-100">Quầy nghỉ · tự dời</span>}
+      {meal.refundAmount > 0 && <span className="text-[10px] font-bold text-green-600">+{vnd(meal.refundAmount)}</span>}
+    </div>
+  );
+};
+
+/**
+ * Lịch các bữa của một gói: lưới tuần T2 → CN từ ngày bắt đầu đến hạn dời cuối.
+ * Bấm vào ô có bữa để xem chi tiết và thao tác; bữa chưa có ngày nằm thành hàng riêng bên dưới.
+ */
+const MealCalendar = ({ sub, active, onPostpone, onSchedule, navigate }) => {
+  const [selectedId, setSelectedId] = useState(null);
+  const today = vnTodayKey();
+
+  const { weeks, byDate, undated } = useMemo(() => {
+    const map = new Map();
+    const noDate = [];
+    for (const m of sub.meals) {
+      if (m.date) map.set(m.date, m);
+      else noDate.push(m);
+    }
+    // Lịch phủ thời hạn gói + hạn dời; mở rộng nếu có bữa nằm ngoài (dữ liệu cũ)
+    const dated = [...map.keys()].sort();
+    const first = [sub.validFrom, dated[0]].filter(Boolean).sort()[0];
+    const last = [sub.finalDate, dated[dated.length - 1]].filter(Boolean).sort().pop();
+    const start = addDays(first, -((weekdayOf(first) + 6) % 7)); // lùi về thứ Hai
+    const end = addDays(last, 6 - ((weekdayOf(last) + 6) % 7));  // tới Chủ nhật
+    const rows = [];
+    for (let d = start; d <= end; d = addDays(d, 7)) {
+      rows.push(Array.from({ length: 7 }, (_, i) => addDays(d, i)));
+    }
+    return { weeks: rows, byDate: map, undated: noDate };
+  }, [sub.meals, sub.validFrom, sub.finalDate]);
+
+  const selected = sub.meals.find((m) => m._id === selectedId && m.date) || null;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-bold text-gray-500">
+        {CAL_LEGEND.map((l) => (
+          <span key={l.key} className="flex items-center gap-1.5"><span className={`w-2.5 h-2.5 rounded-full ${l.dot}`} /> {MEAL_STATUS[l.key].label}</span>
+        ))}
+        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-amber-200" /> Hạn dời thêm</span>
+      </div>
+
+      <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
+        {CAL_WEEKDAYS.map((w) => (
+          <div key={w} className={`text-center text-[11px] font-black pb-1 ${w === 'T7' || w === 'CN' ? 'text-gray-400' : 'text-gray-600'}`}>{w}</div>
+        ))}
+        {weeks.flat().map((d) => {
+          const meal = byDate.get(d);
+          const inPlan = d >= sub.validFrom && d <= sub.validUntil;
+          const inGrace = d > sub.validUntil && d <= sub.finalDate;
+          const isToday = d === today;
+          const isSel = meal && meal._id === selectedId;
+          const showMonth = d.slice(8, 10) === '01' || d === weeks[0][0];
+          const base = meal
+            ? `${CAL_CELL[meal.status] || CAL_CELL.SCHEDULED} cursor-pointer`
+            : inPlan ? 'bg-white border-gray-100 text-gray-700'
+              : inGrace ? 'bg-amber-50/60 border-amber-100 text-gray-500'
+                : 'bg-transparent border-transparent text-gray-300';
+          const content = (
+            <>
+              <span className={`text-xs sm:text-sm font-black leading-none ${isToday ? 'text-[#F27124]' : ''}`}>
+                {Number(d.slice(8, 10))}{showMonth && <span className="text-[9px] font-bold opacity-70">/{d.slice(5, 7)}</span>}
+              </span>
+              {meal && (
+                <span className="mt-auto flex items-center gap-0.5">
+                  {meal.status === 'ORDERED' ? <CheckCircle2 size={12} /> : meal.status === 'SCHEDULED' ? <CalendarDays size={12} /> : <Ban size={12} />}
+                  {meal.discountLost && <span className="w-1.5 h-1.5 rounded-full bg-red-500" title="Giá lẻ" />}
+                </span>
+              )}
+            </>
+          );
+          const cls = `relative aspect-square sm:aspect-auto sm:h-16 rounded-xl border p-1.5 flex flex-col items-start text-left transition ${base} ${isToday ? 'ring-2 ring-[#F27124]/60' : ''} ${isSel ? 'ring-2 ring-gray-900' : ''}`;
+          return meal ? (
+            <button key={d} type="button" title={`${fmtDate(d)} · ${MEAL_STATUS[meal.status]?.label || ''}`}
+              onClick={() => setSelectedId(isSel ? null : meal._id)} className={cls}>
+              {content}
+            </button>
+          ) : (
+            <div key={d} className={cls}>{content}</div>
+          );
+        })}
+      </div>
+
+      {selected && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border border-gray-200 rounded-2xl px-3 py-2.5 bg-gray-50">
+          <div className="min-w-0 space-y-1">
+            <p className="text-sm font-black text-gray-800 flex items-center gap-1.5"><CalendarDays size={14} className="text-gray-400" /> {fmtDate(selected.date)} · nhận {sub.slotStart} – {sub.slotEnd}</p>
+            <MealTags meal={selected} />
+          </div>
+          <div className="flex items-center gap-2">
+            <MealActions sub={sub} meal={selected} active={active} onPostpone={onPostpone} onSchedule={onSchedule} navigate={navigate} />
+          </div>
+        </div>
+      )}
+
+      {undated.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-xs font-black text-gray-600">Bữa chưa có ngày ({undated.length})</p>
+          <div className="flex flex-wrap gap-2">
+            {undated.map((m, i) => (
+              <div key={m._id} className="flex items-center gap-2 border border-dashed border-amber-300 bg-amber-50/50 rounded-xl px-2.5 py-1.5">
+                <span className="text-xs font-bold text-gray-700">Bữa {i + 1}</span>
+                <MealTags meal={m} />
+                <MealActions sub={sub} meal={m} active={active} onPostpone={onPostpone} onSchedule={onSchedule} navigate={navigate} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 /** Thẻ một gói đã mua */
 const SubscriptionCard = ({ sub, onPostpone, onSchedule, onCancel, navigate }) => {
   const s = sub.summary;
   const st = SUB_STATUS[sub.status] || SUB_STATUS.ACTIVE;
-  const meals = [...sub.meals].sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'));
   const active = sub.status === 'ACTIVE';
   return (
     <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-5 space-y-4">
@@ -249,35 +400,7 @@ const SubscriptionCard = ({ sub, onPostpone, onSchedule, onCancel, navigate }) =
         </p>
       )}
 
-      <div className="grid sm:grid-cols-2 gap-2">
-        {meals.map((m) => {
-          const ms = MEAL_STATUS[m.status] || MEAL_STATUS.SCHEDULED;
-          return (
-            <div key={m._id} className="flex items-center justify-between gap-2 border border-gray-100 rounded-2xl px-3 py-2">
-              <div className="min-w-0">
-                <p className="text-sm font-bold text-gray-800 flex items-center gap-1.5"><CalendarDays size={14} className="text-gray-400" /> {m.date ? fmtDate(m.date) : 'Chưa có ngày'}</p>
-                <div className="flex flex-wrap gap-1 mt-0.5">
-                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${ms.cls}`}>{ms.label}</span>
-                  {m.discountLost && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-red-50 text-red-600 border-red-100">Giá lẻ</span>}
-                  {m.autoMovedCount > 0 && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded border bg-gray-50 text-gray-500 border-gray-100">Quầy nghỉ · tự dời</span>}
-                  {m.refundAmount > 0 && <span className="text-[10px] font-bold text-green-600">+{vnd(m.refundAmount)}</span>}
-                </div>
-              </div>
-              {active && m.status === 'SCHEDULED' && (
-                m.canPostpone
-                  ? <button type="button" onClick={() => onPostpone(sub, m)} className="text-xs font-bold px-3 py-1.5 rounded-lg bg-orange-50 text-[#D95F1B] flex items-center gap-1"><RotateCcw size={12} /> Dời</button>
-                  : <span className="text-[10px] text-gray-400 flex items-center gap-1"><Clock size={12} /> Hết hạn dời</span>
-              )}
-              {active && m.status === 'UNSCHEDULED' && (
-                <button type="button" onClick={() => onSchedule(sub, m)} className="text-xs font-bold px-3 py-1.5 rounded-lg bg-[#F27124] text-white">Chọn ngày</button>
-              )}
-              {m.status === 'ORDERED' && (
-                <button type="button" onClick={() => navigate('/orders')} className="text-xs font-bold px-3 py-1.5 rounded-lg bg-green-50 text-green-700 flex items-center gap-1"><CheckCircle2 size={12} /> Mã nhận món</button>
-              )}
-            </div>
-          );
-        })}
-      </div>
+      <MealCalendar sub={sub} active={active} onPostpone={onPostpone} onSchedule={onSchedule} navigate={navigate} />
 
       {active && (
         <div className="flex justify-end">
@@ -294,7 +417,6 @@ const MealPlans = () => {
   const { user, balance, fetchBalance } = useContext(AuthContext);
   const [plans, setPlans] = useState([]);
   const [rules, setRules] = useState(null);
-  const [slots, setSlots] = useState([]);
   const [subs, setSubs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [buying, setBuying] = useState(null);
@@ -303,14 +425,12 @@ const MealPlans = () => {
 
   const load = useCallback(async () => {
     try {
-      const [p, sl, mine] = await Promise.all([
+      const [p, mine] = await Promise.all([
         api.get('/meal-plans'),
-        api.get('/timeslots'),
         api.get('/meal-plans/subscriptions/mine'),
       ]);
       setPlans(p.data.plans || []);
       setRules(p.data.rules);
-      setSlots((sl.data || []).filter((s) => s.isActive !== false));
       setSubs(mine.data || []);
     } catch (err) {
       appAlert(err.response?.data?.message || 'Không tải được gói ăn', { type: 'error' });
@@ -413,7 +533,7 @@ const MealPlans = () => {
       </div>
 
       {buying && rules && (
-        <BuyModal plan={buying} rules={rules} slots={slots} balance={balance || 0}
+        <BuyModal plan={buying} rules={rules} balance={balance || 0}
           onClose={() => setBuying(null)} onDone={() => { setBuying(null); setTab('mine'); refresh(); }} />
       )}
       {dateModal && (

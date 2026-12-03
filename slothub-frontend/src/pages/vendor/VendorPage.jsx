@@ -169,6 +169,17 @@ const VendorPageContent = () => {
           if (toastTimer.current) window.clearTimeout(toastTimer.current);
           toastTimer.current = window.setTimeout(() => setOrderToast(null), 15000);
         }
+      } else if (noti?.type === 'PAYOUT_REJECTED') {
+        // Admin từ chối lệnh rút → tiền đã hoàn lại ví quầy
+        setUnreadCount((c) => c + 1);
+        setWalletRefreshKey((k) => k + 1);
+        setOrderToast({
+          type: 'PAYOUT_REJECTED',
+          title: noti.title || 'Lệnh rút bị từ chối',
+          message: noti.message || 'Số tiền đã được hoàn lại vào ví quầy.',
+        });
+        if (toastTimer.current) window.clearTimeout(toastTimer.current);
+        toastTimer.current = window.setTimeout(() => setOrderToast(null), 15000);
       }
     };
 
@@ -361,16 +372,20 @@ const VendorPageContent = () => {
               className={`fixed top-6 right-8 z-50 max-w-md animate-[scaleIn_0.25s_ease-out] rounded-2xl border shadow-2xl ring-1 ${
                 orderToast.type === 'PAYOUT_CONFIRMED'
                   ? 'border-green-500/30 bg-white ring-green-500/10'
-                  : 'border-[#F27124]/30 bg-white ring-[#F27124]/10'
+                  : orderToast.type === 'PAYOUT_REJECTED'
+                    ? 'border-red-500/30 bg-white ring-red-500/10'
+                    : 'border-[#F27124]/30 bg-white ring-[#F27124]/10'
               }`}
             >
               <div className="flex items-start gap-3 p-4">
                 <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${
                   orderToast.type === 'PAYOUT_CONFIRMED'
                     ? 'bg-green-500/15 text-green-600'
-                    : 'bg-[#F27124]/15 text-[#F27124]'
+                    : orderToast.type === 'PAYOUT_REJECTED'
+                      ? 'bg-red-500/15 text-red-600'
+                      : 'bg-[#F27124]/15 text-[#F27124]'
                 }`}>
-                  {orderToast.type === 'PAYOUT_CONFIRMED' ? <Wallet size={20} /> : <Bell size={20} className={bellRinging ? 'animate-bell-ring' : ''} />}
+                  {orderToast.type === 'PAYOUT_CONFIRMED' || orderToast.type === 'PAYOUT_REJECTED' ? <Wallet size={20} /> : <Bell size={20} className={bellRinging ? 'animate-bell-ring' : ''} />}
                 </div>
                 <div className="min-w-0 flex-1 pt-0.5">
                   <p className="font-black text-slate-900">{orderToast.title}</p>
@@ -388,15 +403,17 @@ const VendorPageContent = () => {
                 type="button"
                 onClick={() => {
                   setOrderToast(null);
-                  setActiveTab(orderToast.type === 'PAYOUT_CONFIRMED' ? 'wallet' : orderToast.type === 'MEAL_PLAN' ? 'mealplans' : 'orders');
+                  setActiveTab(orderToast.type === 'PAYOUT_CONFIRMED' || orderToast.type === 'PAYOUT_REJECTED' ? 'wallet' : orderToast.type === 'MEAL_PLAN' ? 'mealplans' : 'orders');
                 }}
                 className={`w-full border-t py-2.5 text-sm font-black transition ${
                   orderToast.type === 'PAYOUT_CONFIRMED'
                     ? 'border-green-500/15 bg-green-500/5 text-green-700 hover:bg-green-500/10'
-                    : 'border-[#F27124]/15 bg-[#F27124]/5 text-[#F27124] hover:bg-[#F27124]/10'
+                    : orderToast.type === 'PAYOUT_REJECTED'
+                      ? 'border-red-500/15 bg-red-500/5 text-red-600 hover:bg-red-500/10'
+                      : 'border-[#F27124]/15 bg-[#F27124]/5 text-[#F27124] hover:bg-[#F27124]/10'
                 }`}
               >
-                {orderToast.type === 'PAYOUT_CONFIRMED' ? 'Xem ví & mã GD →' : orderToast.type === 'MEAL_PLAN' ? 'Xem lịch gói ăn →' : 'Xem đơn ngay →'}
+                {orderToast.type === 'PAYOUT_CONFIRMED' ? 'Xem ví & mã GD →' : orderToast.type === 'PAYOUT_REJECTED' ? 'Xem ví quầy →' : orderToast.type === 'MEAL_PLAN' ? 'Xem lịch gói ăn →' : 'Xem đơn ngay →'}
               </button>
             </div>
           )}

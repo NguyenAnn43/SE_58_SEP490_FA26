@@ -48,7 +48,7 @@ const VendorNotifications = ({ onGoOrders, onGoMenu, onGoWallet, onGoMealPlans }
     if (!noti.isRead) await handleMarkAsRead(noti._id);
     if (noti.type === 'NEW_ORDER' && onGoOrders) onGoOrders();
     if (noti.type === 'NEW_REVIEW' && onGoMenu) onGoMenu();
-    if (noti.type === 'PAYOUT_CONFIRMED' && onGoWallet) onGoWallet();
+    if ((noti.type === 'PAYOUT_CONFIRMED' || noti.type === 'PAYOUT_REJECTED') && onGoWallet) onGoWallet();
     if (noti.type === 'MEAL_PLAN') {
       // Bữa gói hôm nay (có đơn) → mở Quản lý đơn; còn lại → mở tab Gói ăn
       if (noti.orderId && onGoOrders) onGoOrders();
@@ -81,6 +81,13 @@ const VendorNotifications = ({ onGoOrders, onGoMenu, onGoWallet, onGoMealPlans }
     if (type === 'PAYOUT_CONFIRMED') {
       return (
         <div className="w-12 h-12 rounded-full bg-green-500/10 flex items-center justify-center text-green-400 border border-green-500/20 shadow-lg">
+          <Wallet size={20} />
+        </div>
+      );
+    }
+    if (type === 'PAYOUT_REJECTED') {
+      return (
+        <div className="w-12 h-12 rounded-full bg-red-500/10 flex items-center justify-center text-red-400 border border-red-500/20 shadow-lg">
           <Wallet size={20} />
         </div>
       );
