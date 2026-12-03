@@ -18,7 +18,7 @@ const PAYMENT_STATUS_LABEL = { Paid: 'Đã thanh toán', Unpaid: 'Chưa thanh to
 const SPINNING_TEXT = 'Để mình quay vòng quay chọn món cho bạn nhé... 🎡';
 const WHEEL_HINT = '🎡 Hôm nay ăn gì? Quay giúp mình';
 /** Câu chốt kết quả vòng quay (dùng khi quay lại ở máy khách) */
-const wheelText = (w) => `🎡 Vòng quay chọn cho bạn hôm nay: **${w.name}**${w.vendor?.name ? ` @ ${w.vendor.name}` : ''} — ${vnd(w.price)}${w.calories != null ? ` · ${w.calories} kcal` : ''}.\nBấm **Thêm vào đơn** để đặt luôn, hoặc **Quay lại** nếu chưa ưng nhé!`;
+const wheelText = (w) => `🎡 Vòng quay chọn cho bạn: **${w.name}**${w.vendor?.name ? ` @ ${w.vendor.name}` : ''} — ${vnd(w.price)}${w.calories != null ? ` · ${w.calories} kcal` : ''}${w.reason ? ` (${w.reason})` : ''}.\nBấm **Thêm vào đơn** để đặt luôn, hoặc **Quay lại** nếu chưa ưng nhé!`;
 const newKey = () => (window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 const ChatWidget = () => {

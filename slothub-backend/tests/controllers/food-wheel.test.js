@@ -5,6 +5,16 @@ const { generateWithFallback } = require('../../utils/geminiClient');
 const { useTestDb } = require('../helpers/db');
 const { makeVendor, makeItem, makeUser } = require('../helpers/factory');
 const { handleChatTurn, isWheelRequest } = require('../../utils/chatAgent');
+const { weekStartVN } = require('../../utils/weeklyBestSellers');
+const Order = require('../../models/Order');
+
+const DAY = 24 * 60 * 60 * 1000;
+/** Ghi thẳng đơn vào DB để đặt được createdAt tuỳ ý */
+const sold = (user, vendor, item, quantity, createdAt, extra = {}) => Order.collection.insertOne({
+  user: user._id, vendor: vendor._id, items: [{ menuItem: item._id, quantity, price: item.price }],
+  totalPrice: item.price * quantity, pickupSlot: '11:00 - 11:30', status: 'Completed', paymentStatus: 'Paid',
+  createdAt, updatedAt: createdAt, ...extra,
+});
 
 useTestDb();
 
@@ -39,7 +49,7 @@ describe('Vòng quay chọn món (chatbot)', () => {
     expect(turn.reply).toContain(winner.name);
   });
 
-  test('WHEEL-03 Tối đa 8 món, bỏ món hết hàng / quầy ngưng hoạt động', async () => {
+  test('WHEEL-03 Tối đa 10 món, bỏ món hết hàng / quầy ngưng hoạt động', async () => {
     const { vendor } = await makeVendor();
     const { vendor: closed } = await makeVendor({ isActive: false });
     for (let i = 0; i < 12; i += 1) await makeItem(vendor, { name: `Bún ${i}` });
@@ -49,12 +59,12 @@ describe('Vòng quay chọn món (chatbot)', () => {
 
     const turn = await handleChatTurn({ message: 'quay vòng quay', context: {}, user: await makeUser() });
 
-    expect(turn.wheel.items).toHaveLength(8);
+    expect(turn.wheel.items).toHaveLength(10);
     const ids = turn.wheel.items.map((i) => String(i._id));
     expect(ids).not.toContain(String(soldOut._id));
     expect(ids).not.toContain(String(inactive._id));
     expect(turn.wheel.winnerIndex).toBeGreaterThanOrEqual(0);
-    expect(turn.wheel.winnerIndex).toBeLessThan(8);
+    expect(turn.wheel.winnerIndex).toBeLessThan(10);
   });
 
   test('WHEEL-04 Áp dụng tiêu chí khách nêu (giá tối đa) do AI phân tích', async () => {
@@ -78,6 +88,38 @@ describe('Vòng quay chọn món (chatbot)', () => {
     const turn = await handleChatTurn({ message: 'không biết ăn gì luôn', context: {}, user: null });
 
     expect(turn.wheel.items).toHaveLength(2);
+  });
+
+  test('WHEEL-07 Xếp theo món bán chạy trong tuần: tuần này trước, rồi các tuần gần đây, rồi món chưa bán; bỏ đơn huỷ / chưa trả / quá 4 tuần', async () => {
+    const { vendor } = await makeVendor();
+    const user = await makeUser();
+    const [a, b, c, d, e, f] = await Promise.all(['A', 'B', 'C', 'D', 'E', 'F'].map((x) => makeItem(vendor, { name: `Món ${x}` })));
+    const thisWeek = new Date(weekStartVN().getTime() + 60 * 1000);
+    await sold(user, vendor, a, 2, thisWeek);
+    await sold(user, vendor, b, 5, thisWeek);
+    await sold(user, vendor, c, 9, new Date(weekStartVN().getTime() - 3 * DAY));        // tuần trước
+    await sold(user, vendor, d, 50, thisWeek, { status: 'Cancelled' });                   // huỷ → không tính
+    await sold(user, vendor, e, 50, thisWeek, { paymentStatus: 'Unpaid', status: 'Pending' }); // chưa trả → không tính
+    await sold(user, vendor, f, 50, new Date(weekStartVN().getTime() - 40 * DAY));       // quá 4 tuần → không tính
+    geminiSays({ action: 'spin_wheel', criteria: {} });
+
+    const turn = await handleChatTurn({ message: 'hôm nay ăn gì', context: {}, user: null });
+
+    const names = turn.wheel.items.map((i) => i.name);
+    expect(names.slice(0, 3)).toEqual(['Món B', 'Món A', 'Món C']);
+    expect(names.slice(3).sort()).toEqual(['Món D', 'Món E', 'Món F']);
+    expect(turn.wheel.items[0]).toMatchObject({ rank: 1, weekSold: 5 });
+    expect(turn.wheel.items[0].reason).toContain('tuần này');
+    expect(turn.wheel.items[2].reason).toContain('tuần gần đây');
+  });
+
+  test('WHEEL-08 Mốc tuần tính theo giờ Việt Nam, bắt đầu thứ Hai 00:00', () => {
+    // 03/12/2026 (thứ Năm) 08:00 giờ VN → thứ Hai 30/11/2026 00:00 VN = 29/11 17:00 UTC
+    expect(weekStartVN(new Date('2026-12-03T01:00:00Z')).toISOString()).toBe('2026-11-29T17:00:00.000Z');
+    // Chủ nhật 06/12 23:30 VN vẫn thuộc tuần đó
+    expect(weekStartVN(new Date('2026-12-06T16:30:00Z')).toISOString()).toBe('2026-11-29T17:00:00.000Z');
+    // Thứ Hai 07/12 00:10 VN → tuần mới
+    expect(weekStartVN(new Date('2026-12-06T17:10:00Z')).toISOString()).toBe('2026-12-06T17:00:00.000Z');
   });
 
   test('WHEEL-06 Không có món phù hợp → báo không có món, không trả vòng quay', async () => {
