@@ -15,8 +15,10 @@ const { generateWithFallback } = require('./geminiClient');
 
 const ACTIONS = [
     'search', 'add_best', 'add_items', 'set_items', 'remove_items',
-    'update_order', 'show_order', 'confirm_order', 'cancel_order', 'chat', 'clarify',
+    'update_order', 'show_order', 'confirm_order', 'cancel_order', 'chat', 'clarify', 'spin_wheel',
 ];
+
+const WHEEL_SIZE = 8;
 
 const SORTS = ['calories_asc', 'rating_desc', 'price_asc', 'price_desc', 'protein_desc'];
 
@@ -140,6 +142,7 @@ Chọn ĐÚNG MỘT action:
 - "confirm_order": khách XÁC NHẬN đặt đơn đang có (VD "xác nhận", "ok đặt luôn", "chốt đơn").
 - "cancel_order": huỷ đơn nháp.
 - "clarify": thiếu thông tin quan trọng, cần hỏi lại.
+- "spin_wheel": khách KHÔNG BIẾT ĂN GÌ, muốn chọn ngẫu nhiên / random / quay vòng quay / bốc thăm món (VD "hôm nay không biết ăn gì", "random cho tôi 1 món dưới 40k", "quay vòng quay đi"). Điền criteria nếu khách nêu điều kiện.
 - "chat": câu hỏi chung không thuộc các loại trên (giờ mở cửa, hỏi thông tin quầy...).
 
 Trả về DUY NHẤT JSON:
@@ -318,6 +321,46 @@ const describeCriteria = (c = {}) => {
     return parts.join(', ');
 };
 
+// ===================== VÒNG QUAY "HÔM NAY ĂN GÌ" =====================
+
+/** Câu kiểu "không biết ăn gì", "random món", "quay vòng quay"... → mở vòng quay (không cần chờ AI) */
+const isWheelRequest = (message) => {
+    const t = normalize(message);
+    return /khong biet (an|chon|nen an) gi|chua biet (an|chon) gi|(hom nay|bay gio|trua nay|toi nay|sang nay) an gi|an gi (bay gio|hom nay|day)|\brandom\b|ngau nhien|vong quay|quay (mon|so|thu|giup|di|cho|vong)|boc tham|chon (bua|dai)|\bwheel\b/.test(t);
+};
+
+const shuffle = (arr) => {
+    const a = [...arr];
+    for (let i = a.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+};
+
+/**
+ * Chọn tối đa WHEEL_SIZE món thật (quầy hoạt động, còn hàng; mặc định không lấy đồ uống) cho vòng quay
+ * và quyết định món trúng ở server. Tiêu chí khách nêu (giá, calo, từ khoá...) vẫn được áp dụng.
+ */
+const buildWheel = (criteria, catalog) => {
+    const c = { ...criteria };
+    delete c.sortBy;
+    if (!c.category && !(c.keywords || []).length && !(c.excludeCategories || []).length) c.excludeCategories = ['Đồ uống'];
+    let { results, notes } = searchMenu(c, catalog, { limit: 500 });
+    if (results.length < 2 && c.excludeCategories?.length && !criteria.excludeCategories?.length) {
+        ({ results, notes } = searchMenu({ ...c, excludeCategories: [] }, catalog, { limit: 500 }));
+    }
+    const items = shuffle(results).slice(0, WHEEL_SIZE)
+        .map((m) => ({ ...m, reason: `Vòng quay chọn ngẫu nhiên trong ${Math.min(results.length, WHEEL_SIZE)} món` }));
+    const winnerIndex = items.length ? Math.floor(Math.random() * items.length) : -1;
+    return { items, winnerIndex, notes, desc: describeCriteria(c) };
+};
+
+const wheelReply = (wheel) => {
+    const w = wheel.items[wheel.winnerIndex];
+    return `🎡 Vòng quay chọn cho bạn hôm nay: **${w.name}**${w.vendor?.name ? ` @ ${w.vendor.name}` : ''} — ${vnd(w.price)}${w.calories != null ? ` · ${w.calories} kcal` : ''}.\nBấm **Thêm vào đơn** để đặt luôn, hoặc **Quay lại** nếu chưa ưng nhé!`;
+};
+
 // ===================== 3) ĐƠN NHÁP =====================
 
 const sanitizeDraft = (draft, catalog) => {
@@ -488,7 +531,37 @@ const handleChatTurn = async ({ message, context = {}, user }) => {
         criteria: context.criteria && typeof context.criteria === 'object' ? context.criteria : {},
     };
 
-    const intent = await interpret(message, ctx, catalog);
+    // "Không biết ăn gì" → vòng quay; AI chỉ dùng để lấy thêm tiêu chí (giá, calo...), AI lỗi vẫn quay được
+    let intent;
+    if (isWheelRequest(message)) {
+        try {
+            intent = await interpret(message, ctx, catalog);
+        } catch (err) {
+            intent = { criteria: {} };
+        }
+        intent.action = 'spin_wheel';
+    } else {
+        intent = await interpret(message, ctx, catalog);
+    }
+
+    if (intent.action === 'spin_wheel') {
+        const criteria = mergeCriteria({}, intent.criteria, true);
+        const wheel = buildWheel(criteria, catalog);
+        if (!wheel.items.length) {
+            return {
+                reply: `Hiện chưa có món nào${wheel.desc ? ` khớp (${wheel.desc})` : ''} để quay 😥 Bạn thử nới điều kiện nhé!`,
+                suggestions: [],
+                criteria,
+            };
+        }
+        const winner = wheel.items[wheel.winnerIndex];
+        return {
+            reply: wheelReply(wheel) + (wheel.notes.length ? '\n' + wheel.notes.join('\n') : ''),
+            suggestions: [winner],
+            wheel: { items: wheel.items, winnerIndex: wheel.winnerIndex },
+            criteria,
+        };
+    }
     const unmatched = (intent.unmatched || []).filter(Boolean);
     let unmatchedText = unmatched.length ? `\nMình không tìm thấy món: ${unmatched.join(', ')} trong thực đơn.` : '';
     // Khách đòi COD/tiền mặt: hệ thống chưa hỗ trợ → nói rõ, liệt kê phương thức đang có
@@ -640,4 +713,4 @@ const refreshDraft = async ({ draft, user }) => {
     return buildDraftView(clean, catalog, user);
 };
 
-module.exports = { handleChatTurn, refreshDraft, getPaymentMethods, searchMenu, loadCatalog };
+module.exports = { handleChatTurn, refreshDraft, getPaymentMethods, searchMenu, loadCatalog, isWheelRequest, buildWheel };

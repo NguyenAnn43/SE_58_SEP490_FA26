@@ -7,6 +7,7 @@ import { useLocale } from '../context/LocaleContext';
 import ChatOrderPanel, { draftInputOf } from './ChatOrderPanel';
 import FoodDetailModal from './FoodDetailModal';
 import VoiceChatControls from './VoiceChatControls';
+import FoodWheel from './FoodWheel';
 
 /** Báo cho trang Home cập nhật icon giỏ hàng (giỏ được đồng bộ khi xác nhận đơn từ chatbot) */
 export const CART_UPDATED_EVENT = 'slothub:cart-updated';
@@ -14,6 +15,10 @@ export const CART_UPDATED_EVENT = 'slothub:cart-updated';
 const vnd = (n) => `${Number(n || 0).toLocaleString('vi-VN')}đ`;
 const STATUS_LABEL = { Pending: 'Chờ quầy xác nhận', Processing: 'Quầy đang chuẩn bị', Rejected: 'Quầy từ chối', Ready: 'Sẵn sàng nhận', Completed: 'Hoàn thành', Cancelled: 'Đã huỷ' };
 const PAYMENT_STATUS_LABEL = { Paid: 'Đã thanh toán', Unpaid: 'Chưa thanh toán', Failed: 'Thanh toán thất bại', Refunded: 'Đã hoàn tiền' };
+const SPINNING_TEXT = 'Để mình quay vòng quay chọn món cho bạn nhé... 🎡';
+const WHEEL_HINT = '🎡 Hôm nay ăn gì? Quay giúp mình';
+/** Câu chốt kết quả vòng quay (dùng khi quay lại ở máy khách) */
+const wheelText = (w) => `🎡 Vòng quay chọn cho bạn hôm nay: **${w.name}**${w.vendor?.name ? ` @ ${w.vendor.name}` : ''} — ${vnd(w.price)}${w.calories != null ? ` · ${w.calories} kcal` : ''}.\nBấm **Thêm vào đơn** để đặt luôn, hoặc **Quay lại** nếu chưa ưng nhé!`;
 const newKey = () => (window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 const ChatWidget = () => {
@@ -161,7 +166,8 @@ const ChatWidget = () => {
       };
       const res = await api.post('/chat/chat', { message: userMessage, context });
       const suggestions = Array.isArray(res.data.suggestions) ? res.data.suggestions : [];
-      addAi(res.data.reply || res.data.message, { suggestions });
+      const wheel = res.data.wheel?.items?.length ? { ...res.data.wheel, spinKey: 1 } : null;
+      addAi(res.data.reply || res.data.message, { suggestions, ...(wheel && { wheel, wheelDone: false }) });
 
       if (suggestions.length) setLastSuggestions(suggestions.map((s) => ({ _id: String(s._id), name: s.name })));
       if (res.data.criteria) setCriteria(res.data.criteria);
@@ -175,12 +181,36 @@ const ChatWidget = () => {
     }
   };
 
+  /** Vòng quay dừng → hiện kết quả + thẻ món trúng */
+  const finishWheel = (index) => setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, wheelDone: true } : m)));
+
+  /** Quay lại: chọn ngẫu nhiên món khác trong cùng vòng (không gọi server) */
+  const respinWheel = (index) => {
+    const cur = messages[index];
+    if (!cur?.wheel) return;
+    const n = cur.wheel.items.length;
+    let next = Math.floor(Math.random() * n);
+    if (n > 1 && next === cur.wheel.winnerIndex) next = (next + 1 + Math.floor(Math.random() * (n - 1))) % n;
+    const item = cur.wheel.items[next];
+    setLastSuggestions([{ _id: String(item._id), name: item.name }]);
+    setMessages((prev) => prev.map((m, i) => (i !== index ? m : {
+      ...m,
+      text: wheelText(item),
+      suggestions: [item],
+      wheel: { ...m.wheel, winnerIndex: next, spinKey: (m.wheel.spinKey || 0) + 1 },
+      wheelDone: false,
+    })));
+  };
+
   // Định dạng **đậm** từ câu trả lời
   const formatText = (text = '') => text.split(/(\*\*.*?\*\*)/g).map((part, i) => (
     part.startsWith('**') && part.endsWith('**')
       ? <strong key={i} className="text-[#F27124]">{part.slice(2, -2)}</strong>
       : <span key={i}>{part}</span>
   ));
+
+  // Giọng nói không đọc trước kết quả khi vòng quay còn đang quay
+  const voiceMessages = messages.map((m) => (m.wheel && !m.wheelDone ? { ...m, text: SPINNING_TEXT } : m));
 
   const draftQty = (id) => draft?.items?.find((i) => String(i._id) === String(id))?.quantity || 0;
   const lastSuggestionMsgIndex = messages.reduce((acc, m, i) => (m.suggestions?.length ? i : acc), -1);
@@ -312,7 +342,7 @@ const ChatWidget = () => {
                       ? 'bg-gradient-to-br from-[#F27124] to-[#ff985e] text-white rounded-2xl rounded-br-sm shadow-orange-200/50'
                       : 'bg-white text-gray-700 border border-gray-100 rounded-2xl rounded-bl-sm whitespace-pre-line'
                   }`}>
-                    {msg.sender === 'user' ? msg.text : formatText(msg.text)}
+                    {msg.sender === 'user' ? msg.text : formatText(msg.wheel && !msg.wheelDone ? SPINNING_TEXT : msg.text)}
                     {msg.goOrders && (
                       <button
                         type="button"
@@ -325,8 +355,23 @@ const ChatWidget = () => {
                   </div>
                 </div>
 
+                {/* VÒNG QUAY "HÔM NAY ĂN GÌ" — quay xong mới hiện món trúng */}
+                {msg.sender === 'ai' && msg.wheel && (
+                  <div className="ml-12">
+                    <FoodWheel
+                      items={msg.wheel.items}
+                      winnerIndex={msg.wheel.winnerIndex}
+                      spinKey={msg.wheel.spinKey}
+                      done={!!msg.wheelDone}
+                      canRespin={index === lastSuggestionMsgIndex && !placing}
+                      onDone={() => finishWheel(index)}
+                      onRespin={() => respinWheel(index)}
+                    />
+                  </div>
+                )}
+
                 {/* THẺ MÓN GỢI Ý — chỉ nhóm gợi ý mới nhất được thao tác */}
-                {msg.sender === 'ai' && msg.suggestions?.length > 0 && (
+                {msg.sender === 'ai' && msg.suggestions?.length > 0 && (!msg.wheel || msg.wheelDone) && (
                   <div className="ml-12 flex flex-col gap-2">
                     <p className="text-[11px] font-black uppercase tracking-wider text-gray-400">Món SlotAI gợi ý (dữ liệu thực đơn)</p>
                     {msg.suggestions.map((item) => renderSuggestion(item, index === lastSuggestionMsgIndex))}
@@ -367,7 +412,7 @@ const ChatWidget = () => {
           {/* NHẬP LIỆU */}
           <div className="p-4 bg-white border-t border-gray-100 shrink-0">
             <div className="flex gap-2 overflow-x-auto pb-2 mb-2">
-              {['Món ăn ít calo nhất', 'Dưới 30k, đánh giá cao', 'Đặt 1 cơm gà và 1 trà đào', 'Xem đơn của tôi'].map((hint) => (
+              {[WHEEL_HINT, 'Món ăn ít calo nhất', 'Dưới 30k, đánh giá cao', 'Đặt 1 cơm gà và 1 trà đào', 'Xem đơn của tôi'].map((hint) => (
                 <button
                   key={hint}
                   type="button"
@@ -381,7 +426,7 @@ const ChatWidget = () => {
             </div>
             <div className="flex items-center gap-1.5">
             <VoiceChatControls
-              messages={messages}
+              messages={voiceMessages}
               locale={locale}
               disabled={isLoading || placing}
               onInterim={setInputText}
