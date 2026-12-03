@@ -29,8 +29,39 @@ const pickupTime = (o) => {
   return base.getTime();
 };
 
+const startOfDay = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+
+/** Số ngày từ hôm nay tới ngày nhận món (0 = hôm nay, 1 = ngày mai, âm = đã qua) — tính theo ngày thật, không theo pickupDay lúc đặt */
+const pickupDayDiff = (o) => {
+  const t = pickupTime(o);
+  if (t === Number.MAX_SAFE_INTEGER) return 0;
+  return Math.round((startOfDay(t) - startOfDay(Date.now())) / 86400000);
+};
+
+const ddmm = (t) => { const d = new Date(t); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`; };
+
+/** Nhãn ngày nhận hiển thị trên thẻ đơn */
+const pickupDayLabel = (o) => {
+  const diff = pickupDayDiff(o);
+  if (diff === 0) return 'hôm nay';
+  if (diff === 1) return 'ngày mai';
+  return `ngày ${ddmm(pickupTime(o))}`;
+};
+
+/** Tiêu đề nhóm trong tab "Đang làm" */
+const pickupGroupLabel = (o) => {
+  const diff = pickupDayDiff(o);
+  if (diff < 0) return 'Quá ngày nhận';
+  if (diff === 0) return 'Hôm nay';
+  if (diff === 1) return 'Ngày mai';
+  return `Ngày ${ddmm(pickupTime(o))}`;
+};
+
+/** Hôm nay lên đầu → các ngày sau → đơn đã quá ngày nhận xuống cuối; trong mỗi nhóm xếp theo giờ nhận, rồi theo giờ đặt */
 const byPickupTime = (a, b) =>
-  (pickupTime(a) - pickupTime(b)) || (new Date(a.createdAt) - new Date(b.createdAt));
+  ((pickupDayDiff(a) < 0) - (pickupDayDiff(b) < 0))
+  || (pickupTime(a) - pickupTime(b))
+  || (new Date(a.createdAt) - new Date(b.createdAt));
 
 const FILTERS = [
   { key: 'awaiting', label: 'Chờ duyệt' },
@@ -177,19 +208,27 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
       {visible.length === 0 ? (
         <div className="text-center py-16 portal-muted">Không có đơn nào ở mục này.</div>
       ) : (
-        visible.map((order) => {
+        visible.map((order, idx) => {
           const ds = displayStatus(order);
           const meta = STATUS_META[ds] || { label: order.status, cls: 'portal-muted' };
           const busy = busyId === order._id;
           const refund = REFUND_META[order.refundStatus];
+          const group = filter === 'processing' ? pickupGroupLabel(order) : null;
+          const showGroup = group && (idx === 0 || pickupGroupLabel(visible[idx - 1]) !== group);
           return (
-            <div key={order._id} className="portal-card p-5 sm:p-6 rounded-2xl border border-[var(--portal-border)] shadow-lg">
+            <React.Fragment key={order._id}>
+            {showGroup && (
+              <h4 className={`pt-2 text-sm font-black uppercase tracking-wide ${group === 'Hôm nay' ? 'text-[#F27124]' : group === 'Quá ngày nhận' ? 'text-red-500' : 'portal-text-secondary'}`}>
+                {group}
+              </h4>
+            )}
+            <div className="portal-card p-5 sm:p-6 rounded-2xl border border-[var(--portal-border)] shadow-lg">
               <div className="flex flex-wrap justify-between items-start gap-3 mb-4">
                 <div>
                   <h3 className="font-black text-lg">Đơn hàng {shortCode(order._id)}</h3>
                   <p className="portal-muted text-xs">Đặt lúc {new Date(order.createdAt).toLocaleString('vi-VN')}</p>
                   <p className="text-sm font-bold mt-1 flex items-center gap-1.5"><Clock size={14} className="text-[#F27124]" />
-                    Nhận {order.pickupDay === 'tomorrow' ? 'ngày mai' : 'hôm nay'} · {order.pickupSlot}
+                    Nhận {pickupDayLabel(order)} · {order.pickupSlot}
                   </p>
                 </div>
                 <span className={`px-3 py-1 rounded-full text-xs font-black border ${meta.cls}`}>{meta.label}</span>
@@ -281,6 +320,7 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
                 </div>
               )}
             </div>
+            </React.Fragment>
           );
         })
       )}
