@@ -10,6 +10,7 @@ const {
   forgotPassword,
   resetPassword,
   registerVendor,
+  logout,
 } = require("../controllers/authController");
 
 // Import 2 hàm Profile từ userController
@@ -31,5 +32,8 @@ router.post("/register-vendor", registerVendor);
 // === CÁC ROUTE BẮT BUỘC ĐĂNG NHẬP (Lấy/Sửa Profile) ===
 router.get("/profile", protect, getMyProfile);
 router.put("/profile", protect, updateProfile);
+
+// Đăng xuất: tăng tokenVersion → mọi token cũ của tài khoản bị thu hồi
+router.post("/logout", protect, logout);
 
 module.exports = router;

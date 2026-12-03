@@ -4,7 +4,9 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dev": "nodemon index.js"
+    "dev": "nodemon index.js",
+    "test": "jest --runInBand",
+    "test:coverage": "jest --runInBand --coverage"
   },
   "keywords": [],
   "author": "",
@@ -33,6 +35,33 @@
     "socket.io": "^4.8.3"
   },
   "devDependencies": {
+    "jest": "^29.7.0",
+    "mongodb-memory-server": "^10.4.3",
     "nodemon": "^3.1.14"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "setupFiles": [
+      "<rootDir>/tests/helpers/env.js"
+    ],
+    "testMatch": [
+      "<rootDir>/tests/**/*.test.js"
+    ],
+    "testTimeout": 60000,
+    "collectCoverageFrom": [
+      "controllers/**/*.js",
+      "utils/**/*.js",
+      "middlewares/**/*.js",
+      "!utils/geminiClient.js",
+      "!utils/chatAgent.js",
+      "!utils/chatSuggestions.js",
+      "!controllers/chatController.js",
+      "!controllers/ttsController.js"
+    ],
+    "coverageReporters": [
+      "text-summary",
+      "text",
+      "html"
+    ]
   }
 }

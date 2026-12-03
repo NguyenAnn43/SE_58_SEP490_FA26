@@ -1,0 +1,160 @@
+// Tin nhắn, khiếu nại, gói ăn tuần/tháng
+// (controllers/messageController, reportController, mealPlanController, utils/mealPlanService)
+jest.mock('../../utils/sendEmail', () => jest.fn().mockResolvedValue({}));
+const User = require('../../models/User');
+const Order = require('../../models/Order');
+const Report = require('../../models/Report');
+const Message = require('../../models/Message');
+const msg = require('../../controllers/messageController');
+const reportCtl = require('../../controllers/reportController');
+const planCtl = require('../../controllers/mealPlanController');
+const svc = require('../../utils/mealPlanService');
+const R = require('../../utils/mealPlanRules');
+const { useTestDb } = require('../helpers/db');
+const { makeUser, makeVendor, makeItem, makeSlot, call } = require('../helpers/factory');
+
+useTestDb();
+
+const completedOrder = (sv, vendor) => Order.create({
+  user: sv._id, vendor: vendor._id, items: [], totalPrice: 30000, pickupSlot: '11:00 - 11:30',
+  status: 'Completed', paymentStatus: 'Paid', paymentMethod: 'wallet',
+});
+
+describe('Tin nhắn sinh viên ↔ quầy, quầy ↔ admin', () => {
+  test('MSG-01 Sinh viên mở chat với quầy và gửi tin → quầy đọc được', async () => {
+    const sv = await makeUser('student');
+    const { owner, vendor } = await makeVendor();
+    const start = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+    const id = String(start.body.conversation._id);
+    expect((await call(msg.sendMessage, { user: sv, params: { id }, body: { body: 'Quầy còn cơm không?' } })).statusCode).toBe(201);
+    const read = await call(msg.getMessages, { user: owner, params: { id } });
+    expect(read.body.messages.map((m) => m.body)).toContain('Quầy còn cơm không?');
+  });
+  test('MSG-02 Sinh viên khác / quầy khác không đọc được cuộc trò chuyện', async () => {
+    const sv = await makeUser('student');
+    const { vendor } = await makeVendor();
+    const start = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+    const id = String(start.body.conversation._id);
+    expect((await call(msg.getMessages, { user: await makeUser('student'), params: { id } })).statusCode).toBe(403);
+    const { owner: otherOwner } = await makeVendor();
+    expect((await call(msg.getMessages, { user: otherOwner, params: { id } })).statusCode).toBe(403);
+  });
+  test('MSG-03 Mở lại chat với cùng quầy → dùng lại hội thoại cũ', async () => {
+    const sv = await makeUser('student');
+    const { vendor } = await makeVendor();
+    const a = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+    const b = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+    expect(String(a.body.conversation._id)).toBe(String(b.body.conversation._id));
+  });
+  test('MSG-04 Chủ quầy nhắn Ban quản lý → admin thấy và trả lời được', async () => {
+    const admin = await makeUser('admin');
+    const { owner } = await makeVendor();
+    const start = await call(msg.startConversation, { user: owner, body: { type: 'VENDOR_ADMIN' } });
+    const id = String(start.body.conversation._id);
+    await call(msg.sendMessage, { user: owner, params: { id }, body: { body: 'Cần hỗ trợ' } });
+    const list = await call(msg.getMyConversations, { user: admin });
+    expect(list.body.conversations.some((c) => String(c._id) === id)).toBe(true);
+    expect((await call(msg.sendMessage, { user: admin, params: { id }, body: { body: 'Đã nhận' } })).statusCode).toBe(201);
+  });
+  test('MSG-05 Tin nhắn rỗng → không gửi', async () => {
+    const sv = await makeUser('student');
+    const { vendor } = await makeVendor();
+    const start = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+    const res = await call(msg.sendMessage, { user: sv, params: { id: String(start.body.conversation._id) }, body: { body: '   ' } });
+    expect(res.statusCode).toBe(400);
+  });
+  test('MSG-06 Đọc tin → số tin chưa đọc về 0', async () => {
+    const sv = await makeUser('student');
+    const { owner, vendor } = await makeVendor();
+    const start = await call(msg.startConversation, { user: sv, body: { type: 'STUDENT_VENDOR', vendorId: String(vendor._id) } });
+    const id = String(start.body.conversation._id);
+    await call(msg.sendMessage, { user: sv, params: { id }, body: { body: 'Alo' } });
+    expect((await call(msg.getMyConversations, { user: owner })).body.totalUnread).toBe(1);
+    await call(msg.markConversationRead, { user: owner, params: { id } });
+    expect((await call(msg.getMyConversations, { user: owner })).body.totalUnread).toBe(0);
+  });
+});
+
+describe('Khiếu nại đơn hàng (report)', () => {
+  test('RPT-01 Sinh viên khiếu nại đơn của mình → tạo report + tin nhắn khiếu nại gửi quầy', async () => {
+    const sv = await makeUser('student');
+    const { vendor } = await makeVendor();
+    const order = await completedOrder(sv, vendor);
+    const res = await call(reportCtl.createReport, { user: sv, body: { orderId: String(order._id), issueType: 'MISSING_ITEM', description: 'Thiếu canh' } });
+    expect(res.statusCode).toBe(201);
+    expect(await Report.countDocuments({ order: order._id })).toBe(1);
+    expect(await Message.countDocuments({ messageType: 'REPORT' })).toBe(1);
+  });
+  test('RPT-02 Không khiếu nại được đơn của người khác', async () => {
+    const owner = await makeUser('student');
+    const stranger = await makeUser('student');
+    const { vendor } = await makeVendor();
+    const order = await completedOrder(owner, vendor);
+    const res = await call(reportCtl.createReport, { user: stranger, body: { orderId: String(order._id), issueType: 'OTHER', description: 'x' } });
+    expect(res.statusCode).toBe(403);
+  });
+  test('RPT-03 Chỉ admin được xử lý (phán quyết) khiếu nại', async () => {
+    const sv = await makeUser('student');
+    const { vendor } = await makeVendor();
+    const order = await completedOrder(sv, vendor);
+    const r = await call(reportCtl.createReport, { user: sv, body: { orderId: String(order._id), issueType: 'BAD_QUALITY', description: 'Nguội' } });
+    const id = String((r.body.report || r.body.data || r.body)._id || (await Report.findOne({}))._id);
+    expect((await call(reportCtl.resolveReport, { user: sv, params: { id }, body: { status: 'RESOLVED' } })).statusCode).toBe(403);
+    const ok = await call(reportCtl.resolveReport, { user: await makeUser('admin'), params: { id }, body: { status: 'RESOLVED', adminNote: 'Đã hoàn tiền' } });
+    expect(ok.statusCode).toBe(200);
+    expect((await Report.findById(id)).status).toBe('RESOLVED');
+  });
+});
+
+describe('Gói ăn tuần / tháng', () => {
+  // Mua "hôm qua lúc 10:00" để ngày bắt đầu = hôm nay hợp lệ, không phụ thuộc giờ chạy test
+  const setupPlan = async ({ balance = 500000 } = {}) => {
+    const sv = await makeUser('student', { walletBalance: balance });
+    const { owner, vendor } = await makeVendor();
+    const dish = await makeItem(vendor, { price: 40000 });
+    const slot = await makeSlot({ startTime: '23:55', endTime: '23:59' });
+    const created = await call(planCtl.vendorCreatePlan, { user: owner, body: { type: 'week', menuItemId: String(dish._id) } });
+    const today = R.vnDateKey(new Date());
+    const yesterday10 = new Date(Date.parse(`${R.addDays(today, -1)}T10:00:00+07:00`));
+    return { sv, owner, vendor, dish, slot, plan: created.body.plan, createdRes: created, today, yesterday10 };
+  };
+  const buy = (ctx, extra = {}) => svc.subscribe({
+    userId: ctx.sv._id, planId: ctx.plan._id, pickupSlotId: ctx.slot._id, startDate: ctx.today,
+    dates: [ctx.today, R.addDays(ctx.today, 1)], agreeTerms: true, now: ctx.yesterday10, ...extra,
+  });
+
+  test('PLAN-05 Chủ quầy tạo gói tuần cho món của mình', async () => {
+    const ctx = await setupPlan();
+    expect(ctx.createdRes.statusCode).toBe(201);
+    expect(ctx.plan.type).toBe('week');
+  });
+  test('PLAN-06 Sinh viên mua gói → ví trừ đúng 5 bữa giá đã giảm 5% (190.000đ)', async () => {
+    const ctx = await setupPlan();
+    await buy(ctx);
+    expect((await User.findById(ctx.sv._id)).walletBalance).toBe(500000 - 190000);
+  });
+  test('PLAN-07 Chưa đồng ý quy định → không mua được', async () => {
+    const ctx = await setupPlan();
+    await expect(buy(ctx, { agreeTerms: false })).rejects.toMatchObject({ status: 400 });
+  });
+  test('PLAN-08 Ví không đủ tiền → không mua được, ví giữ nguyên', async () => {
+    const ctx = await setupPlan({ balance: 50000 });
+    await expect(buy(ctx)).rejects.toBeInstanceOf(svc.MealPlanError);
+    expect((await User.findById(ctx.sv._id)).walletBalance).toBe(50000);
+  });
+  test('PLAN-09 Huỷ gói sớm → hoàn tiền các bữa chưa dùng về ví', async () => {
+    const ctx = await setupPlan();
+    const { subscription } = await buy(ctx);
+    const before = (await User.findById(ctx.sv._id)).walletBalance;
+    const r = await svc.cancelSubscription({ userId: ctx.sv._id, subId: subscription._id, now: ctx.yesterday10 });
+    expect(r.refund).toBeGreaterThan(0);
+    expect((await User.findById(ctx.sv._id)).walletBalance).toBe(before + r.refund);
+  });
+  test('PLAN-10 Sinh viên khác không huỷ được gói của người khác', async () => {
+    const ctx = await setupPlan();
+    const { subscription } = await buy(ctx);
+    const other = await makeUser('student');
+    await expect(svc.cancelSubscription({ userId: other._id, subId: subscription._id, now: ctx.yesterday10 }))
+      .rejects.toBeInstanceOf(svc.MealPlanError);
+  });
+});

@@ -133,6 +133,11 @@ const getMyTransactions = async (req, res) => {
 // 3. [GET] Lấy lịch sử dòng tiền của 1 Quán
 const getVendorTransactions = async (req, res) => {
     try {
+        // Chỉ admin hoặc chính chủ quầy mới được xem dòng tiền của quầy
+        if (req.user.role !== 'admin') {
+            const ownVendor = await Vendor.findOne({ _id: req.params.vendorId, owner: req.user.id }).select('_id');
+            if (!ownVendor) return res.status(403).json({ message: 'Bạn không có quyền xem dòng tiền của quầy này!' });
+        }
         const transactions = await Transaction.find({ vendorId: req.params.vendorId })
             .populate('orderId', 'totalPrice status') 
             .populate('userId', 'name email')

@@ -24,7 +24,11 @@ export const AuthProvider = ({ children }) => {
     }, []);
 
     // 🌟 HÀM ĐĂNG XUẤT CHUẨN MỰC
-    const logout = () => {
+    const logout = async () => {
+        // Thu hồi token phía server; lỗi mạng vẫn cho đăng xuất ở máy này
+        if (localStorage.getItem('token')) {
+            try { await api.post('/auth/logout'); } catch (e) { /* bỏ qua */ }
+        }
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         setUser(null);

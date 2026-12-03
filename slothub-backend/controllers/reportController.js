@@ -12,6 +12,9 @@ const createReport = async (req, res) => {
         // Tìm đơn hàng để lấy thông tin quán bị report
         const order = await Order.findById(orderId);
         if (!order) return res.status(404).json({ message: 'Không tìm thấy đơn hàng này' });
+        if (String(order.user) !== String(userId)) {
+            return res.status(403).json({ message: 'Bạn chỉ được khiếu nại đơn hàng của chính mình!' });
+        }
 
         const newReport = new Report({
             user: userId,
