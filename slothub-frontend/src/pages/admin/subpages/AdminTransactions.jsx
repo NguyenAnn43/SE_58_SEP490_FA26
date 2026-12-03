@@ -3,7 +3,10 @@ import api from '../../../api/axios';
 import { appConfirm, appAlert } from '../../../utils/appAlert';
 import { CheckCircle, XCircle, Clock, ArrowLeftRight, QrCode, Building, CreditCard, User, Send } from 'lucide-react';
 
+const isPayosDeposit = (tx) => tx.type === 'DEPOSIT' && tx.paymentMethod === 'PAYOS';
+
 const getTxLabel = (tx) => {
+  if (isPayosDeposit(tx)) return { text: 'Nạp tiền (payOS, tự động)', class: 'bg-blue-500/10 text-blue-400 border border-blue-500/20' };
   if (tx.type === 'DEPOSIT') return { text: 'Nạp tiền (SV)', class: 'bg-blue-500/10 text-blue-400 border border-blue-500/20' };
   if (tx.type === 'PAYOUT') return { text: 'Rút doanh thu (Quầy)', class: 'bg-purple-500/10 text-purple-400 border border-purple-500/20' };
   if (tx.type === 'WITHDRAW') return { text: 'Rút tiền (SV)', class: 'bg-orange-500/10 text-orange-400 border border-orange-500/20' };
@@ -88,7 +91,8 @@ const AdminTransactions = () => {
   };
 
   const filtered = transactions.filter((tx) => {
-    if (filter === 'pending') return tx.status === 'PENDING' && ['DEPOSIT', 'WITHDRAW', 'PAYOUT'].includes(tx.type);
+    // Nạp qua payOS tự xác nhận → không nằm trong danh sách chờ admin duyệt
+    if (filter === 'pending') return tx.status === 'PENDING' && ['DEPOSIT', 'WITHDRAW', 'PAYOUT'].includes(tx.type) && !isPayosDeposit(tx);
     if (filter === 'payout') return tx.type === 'PAYOUT';
     if (filter === 'deposit') return tx.type === 'DEPOSIT';
     return true;
@@ -159,7 +163,7 @@ const AdminTransactions = () => {
                   </td>
                   <td className="p-5 text-center whitespace-nowrap">
                     {tx.status === 'PENDING' ? (
-                      <span className="inline-flex items-center gap-1.5 text-yellow-400 bg-yellow-500/10 px-3 py-1 rounded-full text-xs font-bold border border-yellow-500/20"><Clock size={14} /> Chờ duyệt</span>
+                      <span className="inline-flex items-center gap-1.5 text-yellow-400 bg-yellow-500/10 px-3 py-1 rounded-full text-xs font-bold border border-yellow-500/20"><Clock size={14} /> {isPayosDeposit(tx) ? 'Chờ khách thanh toán' : 'Chờ duyệt'}</span>
                     ) : tx.status === 'SUCCESS' ? (
                       <span className="inline-flex items-center gap-1.5 text-green-400 bg-green-500/10 px-3 py-1 rounded-full text-xs font-bold border border-green-500/20"><CheckCircle size={14} /> Thành công</span>
                     ) : (
@@ -167,7 +171,9 @@ const AdminTransactions = () => {
                     )}
                   </td>
                   <td className="p-5 pr-6 text-center">
-                    {tx.status === 'PENDING' ? (
+                    {tx.status === 'PENDING' && isPayosDeposit(tx) ? (
+                      <span className="portal-muted text-xs font-bold">Tự động qua payOS</span>
+                    ) : tx.status === 'PENDING' ? (
                       <div className="flex justify-center gap-2">
                         {/* 🌟 NẾU LÀ RÚT TIỀN: Nút QR Code để quét thanh toán cho Sinh viên */}
                         {(tx.type === 'WITHDRAW' || tx.type === 'PAYOUT') && tx.bankInfo && (

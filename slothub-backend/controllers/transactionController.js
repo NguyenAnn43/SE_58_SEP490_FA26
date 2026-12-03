@@ -170,6 +170,13 @@ const updateTransactionStatus = async (req, res) => {
         
         if (transaction.status !== 'PENDING') return res.status(400).json({ message: 'Giao dịch này đã được xử lý!' });
 
+        // Nạp ví qua payOS do hệ thống tự xác nhận khi payOS báo đã nhận tiền — admin không duyệt tay
+        // (tránh cộng tiền cho giao dịch khách chưa thanh toán)
+        // (vẫn cho đánh dấu FAILED để dọn giao dịch bỏ dở — nếu khách thanh toán sau đó, payOS vẫn tự cộng tiền)
+        if (status === 'SUCCESS' && transaction.type === 'DEPOSIT' && transaction.paymentMethod === 'PAYOS') {
+            return res.status(400).json({ message: 'Giao dịch nạp qua payOS được hệ thống tự xác nhận khi khách thanh toán, không cần duyệt.' });
+        }
+
         const user = await User.findById(transaction.userId);
         if (!user) return res.status(404).json({ message: 'Không tìm thấy tài khoản!' });
 

@@ -259,6 +259,11 @@ const vi = {
     noCard: 'Chưa liên kết thẻ!',
     noCardHint: 'Vào Hồ sơ cá nhân để liên kết STK ngân hàng riêng.',
     transferred: 'TÔI ĐÃ CHUYỂN KHOẢN',
+    payDeposit: 'NẠP QUA PAYOS',
+    depositNote: 'Bạn sẽ được chuyển sang trang payOS để quét VietQR. Thanh toán xong, tiền TỰ ĐỘNG vào ví — không cần chờ duyệt.',
+    depositRange: 'Số tiền nạp từ 10.000đ đến 10.000.000đ.',
+    depositLinkFail: 'Không tạo được link nạp tiền, vui lòng thử lại!',
+    awaitingPayment: 'Chờ thanh toán',
     confirmWithdraw: 'XÁC NHẬN RÚT TIỀN',
     txStatus: {
       PENDING: 'Chờ duyệt',
@@ -321,6 +326,10 @@ const vi = {
     failTitle: 'Thất bại',
     failHint: 'Vui lòng kiểm tra số dư hoặc thử thanh toán lại.',
     backCheckout: 'QUAY LẠI THANH TOÁN',
+    depositSuccessTitle: 'Nạp tiền thành công!',
+    depositFailTitle: 'Chưa nạp được tiền',
+    newBalance: 'Số dư mới',
+    backHome: 'VỀ TRANG CHỦ',
     loadingTitle: 'Đang xử lý...',
   },
   forum: {

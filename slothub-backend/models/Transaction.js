@@ -26,6 +26,9 @@ const transactionSchema = new mongoose.Schema({
         accountName: { type: String }     // Tên chủ tài khoản (Viết hoa không dấu)
     },
 
+    // Nạp ví qua payOS: mã đơn payOS (orderCode) để webhook / trang kết quả tìm lại giao dịch
+    orderCode: { type: Number, index: true, sparse: true },
+
     transferRef: { type: String, default: '' },
     adminNote: { type: String, default: '' },
     processedAt: { type: Date, default: null },

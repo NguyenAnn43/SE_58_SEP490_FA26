@@ -259,6 +259,11 @@ const en = {
     noCard: 'No bank account linked!',
     noCardHint: 'Go to Profile to link your bank account.',
     transferred: 'I HAVE TRANSFERRED',
+    payDeposit: 'TOP UP WITH PAYOS',
+    depositNote: 'You will be redirected to payOS to scan VietQR. Once paid, the money is added to your wallet AUTOMATICALLY — no approval needed.',
+    depositRange: 'Top-up amount: 10,000 – 10,000,000 VND.',
+    depositLinkFail: 'Could not create the top-up link, please try again!',
+    awaitingPayment: 'Awaiting payment',
     confirmWithdraw: 'CONFIRM WITHDRAWAL',
     txStatus: {
       PENDING: 'Pending',
@@ -321,6 +326,10 @@ const en = {
     failTitle: 'Failed',
     failHint: 'Please check your balance or try again.',
     backCheckout: 'BACK TO CHECKOUT',
+    depositSuccessTitle: 'Top-up successful!',
+    depositFailTitle: 'Top-up not completed',
+    newBalance: 'New balance',
+    backHome: 'BACK TO HOME',
     loadingTitle: 'Processing...',
   },
   forum: {
