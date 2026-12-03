@@ -45,7 +45,8 @@ const mealPlanSubscriptionSchema = new mongoose.Schema({
     totalPaid: { type: Number, required: true },
 
     // ---- Nhận món ----
-    pickupSlot: { type: mongoose.Schema.Types.ObjectId, ref: 'TimeSlot', required: true },
+    // null = nhận trong giờ mở cửa của quầy (slotStart/slotEnd = giờ mở/đóng cửa lúc mua)
+    pickupSlot: { type: mongoose.Schema.Types.ObjectId, ref: 'TimeSlot', default: null },
     slotStart: { type: String, required: true },
     slotEnd: { type: String, required: true },
 

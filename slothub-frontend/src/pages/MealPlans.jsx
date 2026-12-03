@@ -44,11 +44,10 @@ const RulesBox = ({ rules, plan }) => {
 };
 
 /** Hộp thoại mua gói */
-const BuyModal = ({ plan, rules, slots, balance, onClose, onDone }) => {
+const BuyModal = ({ plan, rules, balance, onClose, onDone }) => {
   const q = plan.quote;
   const earliest = rules.earliestDate;
   const [startDate, setStartDate] = useState(earliest);
-  const [slotId, setSlotId] = useState('');
   const [picked, setPicked] = useState([]);
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -59,18 +58,16 @@ const BuyModal = ({ plan, rules, slots, balance, onClose, onDone }) => {
 
   const vOpen = plan.vendor?.openTime || '00:00';
   const vClose = plan.vendor?.closeTime || '23:59';
-  const usableSlots = slots.filter((s) => s.startTime >= vOpen && s.endTime <= vClose);
 
   const toggle = (d) => setPicked((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : prev.length >= q.meals ? prev : [...prev, d].sort()));
   const pickWeekdays = () => setPicked(days.filter((d) => ![0, 6].includes(weekdayOf(d))).slice(0, q.meals));
 
   const submit = async () => {
-    if (!slotId) return appAlert('Vui lòng chọn khung giờ nhận món.', { type: 'warning' });
     if (!agree) return appAlert('Vui lòng đọc và đồng ý quy định gói ăn.', { type: 'warning' });
     setBusy(true);
     try {
       const res = await api.post(`/meal-plans/${plan._id}/subscribe`, {
-        pickupSlotId: slotId, startDate, dates: picked, agreeTerms: true, idempotencyKey: idemKey,
+        startDate, dates: picked, agreeTerms: true, idempotencyKey: idemKey,
       });
       await appAlert(res.data.message, { type: 'success', title: 'Mua gói thành công' });
       onDone();
@@ -99,14 +96,13 @@ const BuyModal = ({ plan, rules, slots, balance, onClose, onDone }) => {
             <input type="date" min={earliest} value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full border border-gray-200 rounded-xl px-3 py-2.5" />
             <span className="text-[11px] text-gray-400">Dùng đến {fmtDate(days[days.length - 1])}</span>
           </label>
-          <label className="space-y-1">
-            <span className="text-sm font-bold text-gray-700">Khung giờ nhận món (mọi ngày)</span>
-            <select value={slotId} onChange={(e) => setSlotId(e.target.value)} className="w-full border border-gray-200 rounded-xl px-3 py-2.5 bg-white">
-              <option value="">— Chọn khung giờ —</option>
-              {usableSlots.map((s) => <option key={s._id} value={s._id}>{s.startTime} – {s.endTime}</option>)}
-            </select>
-            <span className="text-[11px] text-gray-400">Giờ quầy: {vOpen} – {vClose}</span>
-          </label>
+          <div className="space-y-1">
+            <span className="text-sm font-bold text-gray-700">Giờ nhận món (mọi ngày)</span>
+            <p className="w-full border border-gray-100 bg-gray-50 rounded-xl px-3 py-2.5 font-bold text-gray-800 flex items-center gap-1.5">
+              <Clock size={15} className="text-[#F27124]" /> {vOpen} – {vClose}
+            </p>
+            <span className="text-[11px] text-gray-400">Đến quầy lấy món bất kỳ lúc nào trong giờ mở cửa.</span>
+          </div>
         </div>
 
         <div className="space-y-2">
@@ -149,7 +145,7 @@ const BuyModal = ({ plan, rules, slots, balance, onClose, onDone }) => {
             <p className="text-2xl font-black text-[#F27124]">{vnd(q.total)} <span className="text-xs font-bold text-green-600">tiết kiệm {vnd(q.saving)}</span></p>
             <p className={`text-xs font-bold flex items-center gap-1 ${balance >= q.total ? 'text-gray-500' : 'text-red-500'}`}><Wallet size={12} /> Ví: {vnd(balance)}{balance < q.total ? ' — không đủ' : ''}</p>
           </div>
-          <button type="button" disabled={busy || !agree || !slotId || balance < q.total} onClick={submit}
+          <button type="button" disabled={busy || !agree || balance < q.total} onClick={submit}
             className="bg-[#F27124] hover:bg-[#D95F1B] disabled:opacity-40 text-white font-black px-6 py-3 rounded-xl flex items-center justify-center gap-2">
             {busy && <Loader2 size={18} className="animate-spin" />} THANH TOÁN BẰNG VÍ
           </button>
@@ -294,7 +290,6 @@ const MealPlans = () => {
   const { user, balance, fetchBalance } = useContext(AuthContext);
   const [plans, setPlans] = useState([]);
   const [rules, setRules] = useState(null);
-  const [slots, setSlots] = useState([]);
   const [subs, setSubs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [buying, setBuying] = useState(null);
@@ -303,14 +298,12 @@ const MealPlans = () => {
 
   const load = useCallback(async () => {
     try {
-      const [p, sl, mine] = await Promise.all([
+      const [p, mine] = await Promise.all([
         api.get('/meal-plans'),
-        api.get('/timeslots'),
         api.get('/meal-plans/subscriptions/mine'),
       ]);
       setPlans(p.data.plans || []);
       setRules(p.data.rules);
-      setSlots((sl.data || []).filter((s) => s.isActive !== false));
       setSubs(mine.data || []);
     } catch (err) {
       appAlert(err.response?.data?.message || 'Không tải được gói ăn', { type: 'error' });
@@ -413,7 +406,7 @@ const MealPlans = () => {
       </div>
 
       {buying && rules && (
-        <BuyModal plan={buying} rules={rules} slots={slots} balance={balance || 0}
+        <BuyModal plan={buying} rules={rules} balance={balance || 0}
           onClose={() => setBuying(null)} onDone={() => { setBuying(null); setTab('mine'); refresh(); }} />
       )}
       {dateModal && (

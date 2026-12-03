@@ -104,7 +104,9 @@ const listPublicPlans = async ({ vendorId } = {}) => {
 // ======================= SINH VIÊN: MUA GÓI =======================
 
 /**
- * Mua gói: chọn khung giờ nhận, ngày bắt đầu và các ngày ăn (tối đa = số bữa; còn thiếu thì xếp sau).
+ * Mua gói: chọn ngày bắt đầu và các ngày ăn (tối đa = số bữa; còn thiếu thì xếp sau).
+ * Giờ nhận món mặc định = giờ mở cửa của quầy (sinh viên không cần chọn khung giờ);
+ * vẫn nhận pickupSlotId nếu client cũ gửi lên.
  * Trừ ví toàn bộ tiền gói ngay.
  */
 const subscribe = async ({ userId, planId, pickupSlotId, startDate, dates = [], agreeTerms, idempotencyKey, now = new Date() }) => {
@@ -122,10 +124,17 @@ const subscribe = async ({ userId, planId, pickupSlotId, startDate, dates = [], 
     if (!plan.menuItem || plan.menuItem.isAvailable === false) fail(400, 'Món của gói hiện ngừng bán.');
     if (!plan.vendor || plan.vendor.isActive === false) fail(400, 'Quầy đang ngừng hoạt động.');
 
-    const slot = mongoose.isValidObjectId(pickupSlotId) ? await TimeSlot.findById(pickupSlotId) : null;
-    if (!slot || slot.isActive === false) fail(400, 'Vui lòng chọn khung giờ nhận món hợp lệ.');
-    if (!isVendorOpenForTimeRange(plan.vendor.openTime, plan.vendor.closeTime, slot.startTime, slot.endTime)) {
-        fail(400, `Quầy không phục vụ khung ${slot.startTime} – ${slot.endTime} (giờ quầy ${plan.vendor.openTime} – ${plan.vendor.closeTime}).`);
+    let pickup;
+    if (pickupSlotId) {
+        const slot = mongoose.isValidObjectId(pickupSlotId) ? await TimeSlot.findById(pickupSlotId) : null;
+        if (!slot || slot.isActive === false) fail(400, 'Vui lòng chọn khung giờ nhận món hợp lệ.');
+        if (!isVendorOpenForTimeRange(plan.vendor.openTime, plan.vendor.closeTime, slot.startTime, slot.endTime)) {
+            fail(400, `Quầy không phục vụ khung ${slot.startTime} – ${slot.endTime} (giờ quầy ${plan.vendor.openTime} – ${plan.vendor.closeTime}).`);
+        }
+        pickup = { pickupSlot: slot._id, slotStart: slot.startTime, slotEnd: slot.endTime };
+    } else {
+        // Không chọn khung giờ → nhận món trong giờ mở cửa của quầy
+        pickup = { pickupSlot: null, slotStart: plan.vendor.openTime || '07:00', slotEnd: plan.vendor.closeTime || '21:00' };
     }
 
     const cfg = R.PLAN_TYPES[plan.type];
@@ -160,7 +169,7 @@ const subscribe = async ({ userId, planId, pickupSlotId, startDate, dates = [], 
             planType: plan.type, planName: plan.name, menuItemName: plan.menuItem.name, vendorName: plan.vendor.name,
             mealsCount: cfg.meals, discountPercent: cfg.discountPercent, freePostpones: cfg.freePostpones,
             retailUnitPrice: quote.retailUnitPrice, unitPrice: quote.unitPrice, totalPaid: quote.total,
-            pickupSlot: slot._id, slotStart: slot.startTime, slotEnd: slot.endTime,
+            ...pickup,
             validFrom: startDate, validUntil, finalDate, meals,
             termsAcceptedAt: now, idempotencyKey: key || undefined,
         });

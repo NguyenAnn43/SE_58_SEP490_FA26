@@ -157,4 +157,22 @@ describe('Gói ăn tuần / tháng', () => {
     await expect(svc.cancelSubscription({ userId: other._id, subId: subscription._id, now: ctx.yesterday10 }))
       .rejects.toBeInstanceOf(svc.MealPlanError);
   });
+  test('PLAN-11 Mua gói không chọn khung giờ → giờ nhận = giờ mở cửa của quầy', async () => {
+    const ctx = await setupPlan();
+    const { subscription } = await buy(ctx, { pickupSlotId: undefined });
+    expect(subscription.pickupSlot).toBeNull();
+    expect(subscription.slotStart).toBe(ctx.vendor.openTime);
+    expect(subscription.slotEnd).toBe(ctx.vendor.closeTime);
+    expect((await User.findById(ctx.sv._id)).walletBalance).toBe(500000 - 190000);
+  });
+  test('PLAN-12 Gói không có khung giờ vẫn tự tạo đơn nhận món đúng giờ quầy', async () => {
+    const ctx = await setupPlan();
+    await buy(ctx, { pickupSlotId: undefined });
+    const noon = new Date(Date.parse(`${ctx.today}T12:00:00+07:00`));
+    await svc.generateDueMeals({ now: noon });
+    const order = await Order.findOne({ user: ctx.sv._id });
+    expect(order).not.toBeNull();
+    expect(order.pickupSlot).toBe(`${ctx.vendor.openTime} - ${ctx.vendor.closeTime}`);
+    expect(order.pickupSlotId).toBeNull();
+  });
 });
