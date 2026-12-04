@@ -6,7 +6,7 @@ import FavoriteButton from './FavoriteButton';
 import PriceTag, { hasDiscount, formatDiscountEnd } from './PriceTag';
 import {
   X, Store, Flame, Plus, Minus, ShoppingCart, Star,
-  Loader2, Clock, ShieldCheck, Send, MessageSquare
+  Loader2, Clock, ShieldCheck, MessageSquare
 } from 'lucide-react';
 
 const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUpdated }) => {
@@ -16,9 +16,6 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
   const [loading, setLoading] = useState(!initialItem);
   const [quantity, setQuantity] = useState(1);
   const [isAdding, setIsAdding] = useState(false);
-  const [rating, setRating] = useState(5);
-  const [comment, setComment] = useState('');
-  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
   const userId = user?._id || user?.id;
 
@@ -55,8 +52,6 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
       loadItem(itemId);
     }
     setQuantity(1);
-    setRating(5);
-    setComment('');
   }, [itemId, initialItem]);
 
   const hasReviewed = useMemo(() => {
@@ -85,41 +80,14 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
     }
   };
 
-  const handleSubmitReview = async (e) => {
-    e.preventDefault();
-    if (!user) {
-      alert('Vui lòng đăng nhập để đánh giá!');
-      navigate('/login');
-      return;
-    }
-    if (!comment.trim()) {
-      alert('Bạn chưa nhập nội dung đánh giá!');
-      return;
-    }
-    setIsSubmittingReview(true);
-    try {
-      const res = await api.post(`/menuitems/${itemId}/reviews`, { rating, comment: comment.trim() });
-      const updated = res.data?.menuItem || (await loadItem(itemId));
-      if (updated) {
-        setItem(updated);
-        onItemUpdated?.(updated);
-      }
-      setComment('');
-      setRating(5);
-      alert(res.data?.message || 'Cảm ơn bạn đã đánh giá!');
-    } catch (err) {
-      alert(err.response?.data?.message || 'Lỗi gửi đánh giá');
-    } finally {
-      setIsSubmittingReview(false);
-    }
-  };
+  // Đánh giá món KHÔNG gửi từ đây nữa: sinh viên đánh giá trong Lịch sử đơn hàng (đơn đã nhận món).
+  // Modal này chỉ hiển thị điểm sao + các đánh giá đã có.
 
   if (!itemId) return null;
 
   const isVendorClosed = item?.vendorIsOpen === false;
   const isOutOfStock = !item || item.isAvailable === false || item.countInStock <= 0 || isVendorClosed;
   const reviews = [...(item?.reviews || [])].reverse().slice(0, 8);
-  const canReview = user?.role === 'student' && !hasReviewed;
 
   const reviewerName = (r) => r.name || r.user?.name || 'Khách hàng';
 
@@ -229,63 +197,30 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
                 <ShieldCheck size={14} /> Đảm bảo vệ sinh ATTP
               </p>
 
-              {/* Form đánh giá khách hàng */}
+              {/* Đánh giá chỉ gửi được từ Lịch sử đơn hàng → ở đây chỉ hướng dẫn + nút mở trang Đơn hàng */}
               {user?.role === 'student' && (
                 <div className="border-t border-gray-100 pt-4">
-                  <p className="text-xs font-black text-gray-500 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+                  <p className="text-xs font-black text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
                     <MessageSquare size={14} className="text-[#F27124]" />
-                    {hasReviewed ? 'Bạn đã đánh giá món này' : 'Viết đánh giá của bạn'}
+                    {hasReviewed ? 'Bạn đã đánh giá món này' : 'Đánh giá món ăn'}
                   </p>
-                  {canReview ? (
-                    <form onSubmit={handleSubmitReview} className="space-y-3 bg-orange-50/50 rounded-2xl p-4 border border-orange-100">
-                      <p className="text-[11px] text-gray-500 font-medium">
-                        Bạn chỉ đánh giá được sau khi đã nhận món này (đơn ở trạng thái "Đã nhận món").
-                      </p>
-                      <div className="flex items-center gap-1">
-                        {[1, 2, 3, 4, 5].map((n) => (
-                          <button
-                            key={n}
-                            type="button"
-                            onClick={() => setRating(n)}
-                            className="p-0.5 transition-transform hover:scale-110"
-                          >
-                            <Star
-                              size={22}
-                              className={n <= rating ? 'fill-amber-400 text-amber-400' : 'text-gray-300'}
-                            />
-                          </button>
-                        ))}
-                        <span className="text-xs font-bold text-gray-500 ml-2">{rating}/5</span>
-                      </div>
-                      <textarea
-                        rows={2}
-                        value={comment}
-                        onChange={(e) => setComment(e.target.value)}
-                        placeholder="Chia sẻ cảm nhận về món ăn..."
-                        className="w-full text-sm border border-gray-200 rounded-xl px-3 py-2.5 focus:border-[#F27124] focus:ring-2 focus:ring-orange-500/20 outline-none resize-none"
-                      />
-                      <button
-                        type="submit"
-                        disabled={isSubmittingReview}
-                        className="w-full h-10 rounded-xl bg-gray-900 text-white font-black text-sm flex items-center justify-center gap-2 hover:bg-black disabled:opacity-50"
-                      >
-                        {isSubmittingReview ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
-                        Gửi đánh giá
-                      </button>
-                    </form>
-                  ) : hasReviewed ? (
+                  {hasReviewed ? (
                     <p className="text-xs text-gray-500 font-medium">Cảm ơn bạn! Mỗi món chỉ đánh giá một lần.</p>
-                  ) : null}
+                  ) : (
+                    <div className="bg-orange-50/50 rounded-2xl p-3 border border-orange-100 flex items-center justify-between gap-3">
+                      <p className="text-[11px] text-gray-600 font-medium">
+                        Bạn đánh giá món trong <b>Lịch sử đơn hàng</b>, sau khi đơn có món này đã nhận thành công.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => { onClose(); navigate('/orders'); }}
+                        className="shrink-0 text-xs font-black px-3 py-2 rounded-xl bg-gray-900 text-white hover:bg-black"
+                      >
+                        Đơn của tôi
+                      </button>
+                    </div>
+                  )}
                 </div>
-              )}
-
-              {!user && (
-                <p className="text-xs text-gray-500 font-medium border-t border-gray-100 pt-3">
-                  <button type="button" onClick={() => navigate('/login')} className="text-[#F27124] font-bold hover:underline">
-                    Đăng nhập
-                  </button>
-                  {' '}để đánh giá món ăn.
-                </p>
               )}
 
               {reviews.length > 0 && (

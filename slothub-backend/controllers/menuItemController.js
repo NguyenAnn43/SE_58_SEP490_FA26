@@ -189,9 +189,78 @@ const toggleItemAvailability = async (req, res) => {
     }
 };
 
+// ===================== ĐÁNH GIÁ MÓN (CHỈ TỪ LỊCH SỬ ĐƠN HÀNG) =====================
+// Sinh viên không đánh giá ở trang chủ / chi tiết món nữa: mỗi đánh giá phải gắn với
+// một đơn ĐÃ NHẬN (Completed) của chính sinh viên và đơn đó phải có món được đánh giá.
+
+/** id món dạng chuỗi trong 1 dòng của đơn (items.menuItem có thể đã populate hoặc chỉ là ObjectId) */
+const orderLineItemId = (line) => String(line?.menuItem?._id || line?.menuItem || '');
+
+/**
+ * Tìm đơn dùng để đánh giá và kiểm tra quyền.
+ * @returns {{ order } | { status, message }} order nếu hợp lệ, ngược lại mã lỗi + thông báo
+ */
+const findReviewableOrder = async (orderId, userId) => {
+    if (!orderId) {
+        return { status: 400, message: 'Hãy đánh giá món trong Lịch sử đơn hàng (mục Đơn của tôi).' };
+    }
+    const order = await Order.findById(orderId).catch(() => null);
+    if (!order || String(order.user) !== String(userId)) {
+        return { status: 404, message: 'Không tìm thấy đơn hàng của bạn.' };
+    }
+    if (order.status !== 'Completed') {
+        return { status: 403, message: 'Chỉ đánh giá được món trong đơn đã nhận thành công.' };
+    }
+    return { order };
+};
+
+/**
+ * [GET] /api/menuitems/reviews/order/:orderId
+ * Danh sách món trong một đơn đã nhận + sinh viên đã đánh giá món nào (để Lịch sử đơn hàng hiện form).
+ * Trả: { orderId, items: [{ menuItem: { _id, name, imageUrl }, quantity, reviewed, myReview }] }
+ */
+const getOrderReviewStatus = async (req, res) => {
+    try {
+        if (req.user.role !== 'student') {
+            return res.status(403).json({ message: 'Chỉ khách hàng mới được đánh giá món ăn.' });
+        }
+        const found = await findReviewableOrder(req.params.orderId, req.user.id);
+        if (!found.order) return res.status(found.status).json({ message: found.message });
+
+        // Gộp các dòng trùng món (VD cùng món nhưng khác ghi chú) → mỗi món đánh giá 1 lần
+        const quantities = new Map();
+        found.order.items.forEach((line) => {
+            const id = orderLineItemId(line);
+            if (id) quantities.set(id, (quantities.get(id) || 0) + (line.quantity || 1));
+        });
+
+        const dishes = await MenuItem.find({ _id: { $in: [...quantities.keys()] } })
+            .select('name imageUrl reviews.user reviews.rating reviews.comment reviews.createdAt')
+            .lean();
+
+        const items = dishes.map((dish) => {
+            const mine = (dish.reviews || []).find((r) => String(r.user) === String(req.user.id));
+            return {
+                menuItem: { _id: dish._id, name: dish.name, imageUrl: dish.imageUrl },
+                quantity: quantities.get(String(dish._id)) || 1,
+                reviewed: !!mine,
+                myReview: mine ? { rating: mine.rating, comment: mine.comment, createdAt: mine.createdAt } : null,
+            };
+        });
+
+        res.json({ orderId: String(found.order._id), items });
+    } catch (error) {
+        res.status(500).json({ message: 'Lỗi tải món cần đánh giá', error: error.message });
+    }
+};
+
+/**
+ * [POST] /api/menuitems/:id/reviews
+ * body: { orderId, rating (1–5), comment } — orderId bắt buộc: đánh giá chỉ gửi từ Lịch sử đơn hàng.
+ */
 const createMenuItemReview = async (req, res) => {
     try {
-        const { rating, comment } = req.body;
+        const { rating, comment, orderId } = req.body;
         const menuItemId = req.params.id;
 
         if (req.user.role !== 'student') {
@@ -208,12 +277,10 @@ const createMenuItemReview = async (req, res) => {
         const menuItem = await MenuItem.findById(menuItemId);
         if (!menuItem) return res.status(404).json({ message: 'Không tìm thấy món ăn này!' });
 
-        // UC-27: chỉ đánh giá khi đã nhận món (đơn Completed có chứa món này)
-        const hasEaten = await Order.exists({
-            user: req.user.id,
-            status: 'Completed',
-            'items.menuItem': menuItem._id
-        });
+        // UC-27: chỉ đánh giá khi đã nhận món — và phải gửi từ đúng đơn đã nhận có chứa món này
+        const found = await findReviewableOrder(orderId, req.user.id);
+        if (!found.order) return res.status(found.status).json({ message: found.message });
+        const hasEaten = found.order.items.some((line) => orderLineItemId(line) === String(menuItem._id));
         if (!hasEaten) {
             return res.status(403).json({
                 message: 'Bạn chỉ có thể đánh giá món sau khi đã đặt và nhận món này thành công.'
@@ -243,7 +310,9 @@ const createMenuItemReview = async (req, res) => {
             menuItem,
             user: req.user,
             rating: stars,
-            comment: review.comment
+            comment: review.comment,
+            // Ghi lại đơn đã dùng để đánh giá (truy vết: đánh giá này đến từ đơn nào)
+            orderId: found.order._id
         });
         await notifyVendorNewReview(req, menuItem, review, req.user);
 
@@ -332,6 +401,6 @@ Chỉ trả về chuỗi JSON thô, không kèm định dạng block code markdo
 
 module.exports = {
     getAllMenuItems, getBestsellers, getVendorMenu, getMenuItemById, compareForDisplay,
-    createMenuItem, toggleItemAvailability, createMenuItemReview,
+    createMenuItem, toggleItemAvailability, createMenuItemReview, getOrderReviewStatus,
     estimateCalories
 };
