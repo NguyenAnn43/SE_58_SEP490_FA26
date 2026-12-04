@@ -16,6 +16,12 @@ const {
   formatPolicyForDisplay,
   DEFAULT_POLICY,
 } = require("../utils/cancellationPolicy");
+const {
+  PERIODS,
+  parsePeriodQuery,
+  buildBuckets,
+  rangeLabel,
+} = require("../utils/cashFlowPeriods");
 
 // 1. [GET] Lấy các chỉ số thống kê cho Dashboard
 // UC-43 - View Admin Dashboard.
@@ -87,43 +93,35 @@ const getDashboardStats = async (req, res) => {
   }
 };
 
-// Biểu đồ dòng tiền 7 ngày gần nhất
+// Biểu đồ dòng tiền theo kỳ: ngày / tháng / năm
 // UC-44 - View Cash Flow Chart.
+// Query: ?period=day|month|year&range=<số kỳ gần nhất>
+//   VD ?period=day&range=30, ?period=month&range=12, ?period=year&range=5
+//   (vẫn nhận ?days=7 của bản cũ → hiểu là period=day, range=7)
 const getCashFlowChart = async (req, res) => {
   try {
     if (req.user.role !== "admin") {
       return res.status(403).json({ message: "Truy cập bị từ chối!" });
     }
 
-    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 7, 3), 30);
-    const start = new Date();
-    start.setDate(start.getDate() - (days - 1));
-    start.setHours(0, 0, 0, 0);
+    // Chuẩn hoá tham số + dựng các cột (mốc thời gian) của biểu đồ, cũ → mới
+    const { period, range } = parsePeriodQuery(req.query);
+    const { start, buckets } = buildBuckets(period, range);
 
+    // Mỗi cột bắt đầu với 0đ cho cả 4 loại dòng tiền; kỳ không có giao dịch vẫn hiện trên biểu đồ
     const labels = [];
     const labelMap = {};
-    for (let i = 0; i < days; i++) {
-      const d = new Date(start);
-      d.setDate(start.getDate() + i);
-      const key = d.toLocaleDateString("en-CA", {
-        timeZone: "Asia/Ho_Chi_Minh",
-      });
-      const display = d.toLocaleDateString("vi-VN", {
-        weekday: "short",
-        day: "2-digit",
-        month: "2-digit",
-        timeZone: "Asia/Ho_Chi_Minh",
-      });
+    buckets.forEach(({ key, label }) => {
       labels.push(key);
       labelMap[key] = {
         date: key,
-        label: display,
+        label,
         deposits: 0,
         payments: 0,
         platformFee: 0,
         withdrawals: 0,
       };
-    }
+    });
 
     const rows = await Transaction.aggregate([
       {
@@ -136,11 +134,12 @@ const getCashFlowChart = async (req, res) => {
         },
       },
       {
+        // Gom theo kỳ đang xem: "%Y-%m-%d" (ngày), "%Y-%m" (tháng), "%Y" (năm) — giờ VN
         $group: {
           _id: {
             day: {
               $dateToString: {
-                format: "%Y-%m-%d",
+                format: PERIODS[period].mongoFormat,
                 date: "$createdAt",
                 timezone: "Asia/Ho_Chi_Minh",
               },
@@ -204,7 +203,15 @@ const getCashFlowChart = async (req, res) => {
       ]);
 
     res.status(200).json({
-      days,
+      // `days` giữ lại cho client cũ (chỉ có nghĩa khi xem theo ngày)
+      days: period === "day" ? range : null,
+      period,
+      range,
+      rangeLabel: rangeLabel(period, range),
+      // Các lựa chọn hợp lệ để giao diện dựng nút chọn (ngày / tháng / năm)
+      options: Object.fromEntries(
+        Object.entries(PERIODS).map(([k, v]) => [k, v.ranges]),
+      ),
       chartData,
       daily,
       summary,

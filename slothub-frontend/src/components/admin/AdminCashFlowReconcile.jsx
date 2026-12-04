@@ -3,7 +3,16 @@ import { Info, ArrowDownToLine, ArrowUpFromLine, Wallet, Receipt } from 'lucide-
 
 const fmt = (n) => (Number(n) || 0).toLocaleString('vi-VN');
 
-const AdminCashFlowReconcile = ({ daily = [], summary = null, pending = {}, days = 7 }) => {
+/**
+ * Khối đối soát dòng tiền dưới biểu đồ: giải thích nguồn tiền, tổng theo khoảng đang xem
+ * và bảng chi tiết từng kỳ (mới → cũ).
+ * @param daily       các dòng chi tiết theo kỳ (tên giữ "daily" cho tương thích; có thể là ngày / tháng / năm)
+ * @param summary     tổng cộng cả khoảng
+ * @param pending     số lệnh nạp / rút đang chờ duyệt
+ * @param rangeLabel  khoảng đang xem, VD "30 ngày", "12 tháng"
+ * @param periodLabel tiêu đề cột thời gian: "Ngày" / "Tháng" / "Năm"
+ */
+const AdminCashFlowReconcile = ({ daily = [], summary = null, pending = {}, rangeLabel = '7 ngày', periodLabel = 'Ngày' }) => {
   return (
     <div className="space-y-4">
       <div className="bg-[var(--portal-input-bg)]/60 border border-[var(--portal-border)] rounded-2xl p-4 text-sm portal-text-secondary leading-relaxed">
@@ -33,7 +42,7 @@ const AdminCashFlowReconcile = ({ daily = [], summary = null, pending = {}, days
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="bg-[var(--portal-table-head)] rounded-xl p-3 border border-[var(--portal-border)]">
             <p className="text-[10px] font-bold portal-muted uppercase flex items-center gap-1">
-              <ArrowDownToLine size={12} className="text-blue-400" /> Nạp SV ({days}d)
+              <ArrowDownToLine size={12} className="text-blue-400" /> Nạp SV ({rangeLabel})
             </p>
             <p className="text-lg font-black mt-1">{fmt(summary.deposits)}đ</p>
           </div>
@@ -62,7 +71,7 @@ const AdminCashFlowReconcile = ({ daily = [], summary = null, pending = {}, days
         <table className="w-full text-sm">
           <thead className="sticky top-0 portal-card border z-10">
             <tr className="text-[10px] font-bold portal-muted uppercase border-b border-[var(--portal-border)]">
-              <th className="p-3 text-left">Ngày</th>
+              <th className="p-3 text-left">{periodLabel}</th>
               <th className="p-3 text-right">Nạp SV</th>
               <th className="p-3 text-right">Đơn trả</th>
               <th className="p-3 text-right">Phí 5%</th>
