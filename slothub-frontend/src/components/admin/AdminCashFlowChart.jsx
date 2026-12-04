@@ -27,7 +27,13 @@ const CustomTooltip = ({ active, payload, label }) => {
   );
 };
 
-const AdminCashFlowChart = ({ data, loading }) => {
+/**
+ * Biểu đồ vùng dòng tiền của Admin: nạp ví, thanh toán đơn, phí sàn, rút tiền.
+ * @param data       các cột thời gian (ngày / tháng / năm) từ GET /admin/cash-flow
+ * @param loading    đang tải dữ liệu
+ * @param rangeLabel khoảng đang xem, VD "30 ngày", "12 tháng" — hiện trong thông báo khi không có số liệu
+ */
+const AdminCashFlowChart = ({ data, loading, rangeLabel = '7 ngày' }) => {
   const { isLight } = usePortalTheme();
   const gridStroke = isLight ? '#e2e8f0' : '#334155';
   const tickFill = isLight ? '#64748b' : '#94a3b8';
@@ -60,7 +66,7 @@ const AdminCashFlowChart = ({ data, loading }) => {
   if (!hasAnyValue) {
     return (
       <div className="flex-1 min-h-[280px] flex flex-col items-center justify-center portal-muted bg-[var(--portal-table-head)] rounded-2xl border border-dashed border-[var(--portal-border)]">
-        <p className="font-bold">Chưa có dòng tiền phát sinh (7 ngày gần nhất)</p>
+        <p className="font-bold">Chưa có dòng tiền phát sinh ({rangeLabel} gần nhất)</p>
       </div>
     );
   }

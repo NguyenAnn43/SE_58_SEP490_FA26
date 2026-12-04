@@ -10,6 +10,7 @@ const {
     addComment,
     getMyVouchers,
     getMyPosts,
+    getPostableMenuItems,
     getVendorForumRule,
     setVendorForumRule,
     getVendorForumPosts,
@@ -29,6 +30,8 @@ router.post('/posts/:id/vote', protect, toggleVote);
 router.post('/posts/:id/comments', protect, addComment);
 router.get('/my-vouchers', protect, getMyVouchers);
 router.get('/my-posts', protect, getMyPosts);
+// Món được chọn khi viết bài: chỉ món của quầy sinh viên đã từng mua
+router.get('/postable-items', protect, getPostableMenuItems);
 
 router.get('/vendor/rule', protect, getVendorForumRule);
 router.put('/vendor/rule', protect, setVendorForumRule);

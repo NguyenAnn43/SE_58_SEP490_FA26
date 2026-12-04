@@ -29,10 +29,14 @@ const Orders = () => {
   const [selectedOrderQR, setSelectedOrderQR] = useState(null);
   const [selectedOrderReview, setSelectedOrderReview] = useState(null);
 
-  // State cho Form Đánh giá Quán
-  const [rating, setRating] = useState(5);
-  const [comment, setComment] = useState('');
-  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  // ===== Đánh giá MÓN trong đơn đã nhận (nơi duy nhất sinh viên gửi được đánh giá) =====
+  // reviewItems: món trong đơn + đã đánh giá chưa (GET /menuitems/reviews/order/:orderId)
+  const [reviewItems, setReviewItems] = useState([]);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  // Bản nháp theo từng món: { [menuItemId]: { rating, comment } }
+  const [reviewDrafts, setReviewDrafts] = useState({});
+  // Món đang gửi đánh giá (khoá nút của đúng món đó)
+  const [submittingDishId, setSubmittingDishId] = useState(null);
   const [reportOrder, setReportOrder] = useState(null);
   const [reportType, setReportType] = useState('BAD_QUALITY');
   const [reportDesc, setReportDesc] = useState('');
@@ -175,26 +179,55 @@ const Orders = () => {
     }
   };
 
-  const handleSubmitReview = async (e) => {
-    e.preventDefault();
-    if (!comment.trim()) return alert("Hãy để lại vài dòng nhận xét nhé!");
-
-    setIsSubmittingReview(true);
+  /** Mở popup đánh giá của một đơn: tải danh sách món + trạng thái đã đánh giá */
+  const openReview = async (order) => {
+    setSelectedOrderReview(order);
+    setReviewItems([]);
+    setReviewDrafts({});
+    setReviewLoading(true);
     try {
-      // Gọi API Review Quán của bạn (Giả sử route là /api/reviews)
-      await api.post('/reviews', {
-        vendorId: selectedOrderReview.vendor._id,
-        rating,
-        comment
-      });
-      alert("🎉 Cảm ơn bạn đã đánh giá chất lượng phục vụ của quán!");
-      setSelectedOrderReview(null);
-      setComment('');
-      setRating(5);
+      const res = await api.get(`/menuitems/reviews/order/${order._id}`);
+      setReviewItems(res.data?.items || []);
     } catch (err) {
-      alert(err.response?.data?.message || "Lỗi gửi đánh giá!");
+      appAlert(err.response?.data?.message || 'Không tải được món cần đánh giá', { type: 'error' });
+      setSelectedOrderReview(null);
     } finally {
-      setIsSubmittingReview(false);
+      setReviewLoading(false);
+    }
+  };
+
+  /** Bản nháp của 1 món (mặc định 5 sao, chưa có nhận xét) */
+  const draftOf = (menuItemId) => reviewDrafts[menuItemId] || { rating: 5, comment: '' };
+
+  /** Cập nhật bản nháp của 1 món (sao hoặc nhận xét) */
+  const updateDraft = (menuItemId, patch) =>
+    setReviewDrafts((prev) => ({ ...prev, [menuItemId]: { ...draftOf(menuItemId), ...patch } }));
+
+  /** Gửi đánh giá 1 món — kèm orderId để server kiểm tra đơn đã nhận và có món này */
+  const submitDishReview = async (menuItemId) => {
+    const draft = draftOf(menuItemId);
+    if (!draft.comment.trim()) {
+      appAlert('Hãy để lại vài dòng nhận xét về món nhé!', { type: 'warning' });
+      return;
+    }
+    setSubmittingDishId(menuItemId);
+    try {
+      const res = await api.post(`/menuitems/${menuItemId}/reviews`, {
+        orderId: selectedOrderReview._id,
+        rating: draft.rating,
+        comment: draft.comment.trim(),
+      });
+      // Đánh dấu món đã đánh giá ngay trong popup (không cần tải lại)
+      setReviewItems((prev) => prev.map((it) => (
+        String(it.menuItem._id) === String(menuItemId)
+          ? { ...it, reviewed: true, myReview: { rating: draft.rating, comment: draft.comment.trim() } }
+          : it
+      )));
+      appAlert(res.data?.message || 'Cảm ơn bạn đã đánh giá món ăn!', { type: 'success' });
+    } catch (err) {
+      appAlert(err.response?.data?.message || 'Lỗi gửi đánh giá!', { type: 'error' });
+    } finally {
+      setSubmittingDishId(null);
     }
   };
 
@@ -364,10 +397,10 @@ const Orders = () => {
                       {canReview && (
                         <button 
                           type="button"
-                          onClick={() => setSelectedOrderReview(order)}
+                          onClick={() => openReview(order)}
                           className="bg-white text-blue-500 border border-blue-200 px-4 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-blue-50 transition-colors shadow-sm text-sm"
                         >
-                          <MessageSquare size={16} /> Đánh giá
+                          <MessageSquare size={16} /> Đánh giá món
                         </button>
                       )}
                     </div>
@@ -430,49 +463,95 @@ const Orders = () => {
         </div>
       )}
 
-      {/* ================= MODAL 2: ĐÁNH GIÁ GIAN HÀNG ================= */}
+      {/* ================= MODAL 2: ĐÁNH GIÁ MÓN TRONG ĐƠN ================= */}
+      {/* Chỉ đánh giá được ở đây (đơn đã nhận món) — trang chủ / chi tiết món chỉ hiển thị đánh giá */}
       {selectedOrderReview && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-md rounded-[2.5rem] shadow-2xl relative overflow-hidden flex flex-col p-8 animate-in slide-in-from-bottom-10 duration-200">
-            
+          <div className="bg-white w-full max-w-lg max-h-[90vh] rounded-[2.5rem] shadow-2xl relative overflow-hidden flex flex-col p-8 animate-in slide-in-from-bottom-10 duration-200">
+
             <button onClick={() => setSelectedOrderReview(null)} className="absolute top-4 right-4 p-2 text-gray-400 hover:text-gray-800 bg-gray-50 rounded-full transition-colors">
               <X size={24} />
             </button>
 
-            <h3 className="text-2xl font-black text-gray-800 mb-2">Đánh giá gian hàng</h3>
-            <p className="text-gray-500 text-sm mb-6 font-medium">
-              Bạn cảm thấy dịch vụ của <strong className="text-gray-800">{selectedOrderReview.vendor?.name}</strong> hôm nay thế nào?
+            <h3 className="text-2xl font-black text-gray-800 mb-2">Đánh giá món ăn</h3>
+            <p className="text-gray-500 text-sm mb-5 font-medium">
+              Các món bạn đã nhận từ <strong className="text-gray-800">{selectedOrderReview.vendor?.name}</strong>. Mỗi món đánh giá một lần.
             </p>
 
-            <form onSubmit={handleSubmitReview}>
-              <div className="flex justify-center gap-3 mb-8">
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <Star 
-                    key={star} 
-                    size={36} 
-                    onClick={() => setRating(star)}
-                    className={`cursor-pointer transition-all hover:scale-110 ${star <= rating ? 'fill-yellow-400 text-yellow-400 drop-shadow-sm' : 'text-gray-200 fill-gray-100'}`}
-                  />
-                ))}
-              </div>
-              
-              <textarea 
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-                placeholder="Thái độ nhân viên, tốc độ ra món..."
-                rows="4"
-                className="w-full bg-gray-50 border border-gray-200 rounded-2xl p-4 text-sm focus:bg-white focus:border-blue-400 focus:ring-2 focus:ring-blue-50 outline-none transition-all mb-6 resize-none"
-              ></textarea>
-              
-              <button 
-                type="submit"
-                disabled={isSubmittingReview}
-                className="w-full bg-blue-500 text-white py-4 rounded-2xl font-black flex items-center justify-center gap-2 hover:bg-blue-600 hover:shadow-lg hover:shadow-blue-200 transition-all disabled:opacity-50"
-              >
-                {isSubmittingReview ? <Loader2 className="animate-spin" size={20} /> : <Send size={20} />}
-                Gửi đánh giá quán
-              </button>
-            </form>
+            <div className="flex-1 overflow-y-auto space-y-4 pr-1 -mr-1">
+              {reviewLoading && (
+                <div className="flex justify-center py-10">
+                  <Loader2 className="animate-spin text-blue-500" size={28} />
+                </div>
+              )}
+
+              {!reviewLoading && reviewItems.length === 0 && (
+                <p className="text-center text-sm text-gray-400 py-8">Đơn này không còn món nào để đánh giá.</p>
+              )}
+
+              {!reviewLoading && reviewItems.map(({ menuItem, quantity, reviewed, myReview }) => {
+                const id = String(menuItem._id);
+                const draft = draftOf(id);
+                return (
+                  <div key={id} className="rounded-2xl border border-gray-100 p-4 bg-gray-50/60">
+                    <div className="flex items-center gap-3 mb-3">
+                      <img
+                        src={menuItem.imageUrl || 'https://placehold.co/80x80?text=Food'}
+                        alt=""
+                        className="w-12 h-12 rounded-xl object-cover bg-gray-100 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-black text-gray-800 truncate">{menuItem.name}</p>
+                        <p className="text-xs text-gray-400 font-medium">x{quantity}</p>
+                      </div>
+                    </div>
+
+                    {reviewed ? (
+                      // Đã đánh giá → chỉ hiển thị lại đánh giá của mình
+                      <div className="text-sm">
+                        <div className="flex items-center gap-1 mb-1">
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <Star key={n} size={14} className={n <= (myReview?.rating || 0) ? 'fill-yellow-400 text-yellow-400' : 'text-gray-200 fill-gray-100'} />
+                          ))}
+                          <span className="text-xs font-bold text-green-600 ml-2">Đã đánh giá</span>
+                        </div>
+                        {myReview?.comment && <p className="text-gray-600 text-xs italic">“{myReview.comment}”</p>}
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="flex items-center gap-1.5">
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <Star
+                              key={n}
+                              size={26}
+                              onClick={() => updateDraft(id, { rating: n })}
+                              className={`cursor-pointer transition-all hover:scale-110 ${n <= draft.rating ? 'fill-yellow-400 text-yellow-400 drop-shadow-sm' : 'text-gray-200 fill-gray-100'}`}
+                            />
+                          ))}
+                          <span className="text-xs font-bold text-gray-500 ml-1">{draft.rating}/5</span>
+                        </div>
+                        <textarea
+                          value={draft.comment}
+                          onChange={(e) => updateDraft(id, { comment: e.target.value })}
+                          placeholder="Món có ngon không, phần ăn thế nào..."
+                          rows="2"
+                          className="w-full bg-white border border-gray-200 rounded-xl p-3 text-sm focus:border-blue-400 focus:ring-2 focus:ring-blue-50 outline-none transition-all resize-none"
+                        ></textarea>
+                        <button
+                          type="button"
+                          onClick={() => submitDishReview(id)}
+                          disabled={submittingDishId === id}
+                          className="w-full bg-blue-500 text-white py-2.5 rounded-xl font-black text-sm flex items-center justify-center gap-2 hover:bg-blue-600 transition-all disabled:opacity-50"
+                        >
+                          {submittingDishId === id ? <Loader2 className="animate-spin" size={16} /> : <Send size={16} />}
+                          Gửi đánh giá món
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}

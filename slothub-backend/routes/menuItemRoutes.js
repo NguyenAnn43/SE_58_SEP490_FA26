@@ -11,6 +11,7 @@ const {
     createMenuItem,
     toggleItemAvailability,
     createMenuItemReview,
+    getOrderReviewStatus,
     estimateCalories
 } = require('../controllers/menuItemController');
 
@@ -24,6 +25,10 @@ router.get('/bestsellers', getBestsellers);
 
 // [GET] /api/menuitems/vendor/:vendorId -> Xem menu của 1 quán cụ thể
 router.get('/vendor/:vendorId', getVendorMenu);
+
+// [GET] /api/menuitems/reviews/order/:orderId -> Món trong đơn đã nhận + đã đánh giá chưa
+// (Lịch sử đơn hàng dùng để hiện form đánh giá; đặt TRƯỚC route /:id)
+router.get('/reviews/order/:orderId', protect, getOrderReviewStatus);
 
 // [GET] /api/menuitems/:id -> Lấy chi tiết 1 món ăn (Dùng cho trang FoodDetail)
 router.get('/:id', getMenuItemById);
@@ -41,6 +46,7 @@ router.post('/', protect, createMenuItem);
 router.put('/:itemId/toggle', protect, toggleItemAvailability);
 
 // 🌟 TÍNH NĂNG VIP: [POST] /api/menuitems/:id/reviews -> Đăng bình luận cho món ăn
+// (bắt buộc gửi kèm orderId: chỉ đánh giá từ Lịch sử đơn hàng)
 router.post('/:id/reviews', protect, createMenuItemReview);
 
 

@@ -336,6 +336,8 @@ const en = {
     title: 'Food Forum',
     subtitle: 'Share and vote for the best dishes across stalls — earn vouchers from vendors!',
     tabPosts: 'Posts',
+    // Nhãn trên bài vừa được admin duyệt (nhận realtime)
+    justApproved: 'Just approved',
     tabLeaderboard: 'Top dishes',
     newPost: 'New post',
     vote: 'Vote',
@@ -352,6 +354,9 @@ const en = {
     voucherHint: 'Apply at checkout for the matching stall',
     pickDish: 'Pick a dish',
     pickDishPlaceholder: '-- Select from menu --',
+    // Posts are only allowed about stalls the student has bought from
+    pickDishOnlyPurchased: 'Only dishes from stalls you have ordered from are shown.',
+    noPurchasedStalls: "You haven't bought from any stall yet. Order something first, then come back to share your review!",
     postTitle: 'Title',
     postTitlePlaceholder: 'e.g. Best fried rice at stall A!',
     postContent: 'Review content',
@@ -377,13 +382,6 @@ const en = {
     expiresOn: 'Exp.',
     writeReview: 'Share a dish',
     topRank: 'Rank {{rank}}',
-  },
-  stallReviews: {
-    title: 'Stall reviews',
-    empty: 'No reviews yet. After picking up your order you can rate the stall in Order history.',
-    count: '{{count}} reviews',
-    viewAll: 'See reviews',
-    close: 'Close',
   },
   notifications: {
     title: 'Notifications',

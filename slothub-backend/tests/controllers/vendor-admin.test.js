@@ -1,13 +1,11 @@
-// Quầy (thực đơn, tạm nghỉ), đánh giá, admin (duyệt quầy, ngân hàng, thống kê)
-// (controllers/vendorController, menuItemController, reviewController, adminController)
+// Quầy (thực đơn, tạm nghỉ), admin (duyệt quầy, ngân hàng, thống kê)
+// (controllers/vendorController, menuItemController, adminController)
 jest.mock('../../utils/sendEmail', () => jest.fn().mockResolvedValue({}));
 const User = require('../../models/User');
 const Vendor = require('../../models/Vendor');
 const MenuItem = require('../../models/MenuItem');
-const Order = require('../../models/Order');
 const vendorCtl = require('../../controllers/vendorController');
 const menuCtl = require('../../controllers/menuItemController');
-const reviewCtl = require('../../controllers/reviewController');
 const adminCtl = require('../../controllers/adminController');
 const { useTestDb } = require('../helpers/db');
 const { makeUser, makeVendor, makeItem, call } = require('../helpers/factory');
@@ -87,33 +85,6 @@ describe('Quầy tạm nghỉ / mở lại (UC-36)', () => {
     const sv = await makeUser('student');
     const res = await call(vendorCtl.toggleStorePause, { user: sv, body: { isPaused: true } });
     expect(res.statusCode).toBe(403);
-  });
-});
-
-describe('Đánh giá quầy (UC-27 / UC-28)', () => {
-  test('REV-01 Chưa từng nhận món ở quầy → không được đánh giá', async () => {
-    const sv = await makeUser('student');
-    const { vendor } = await makeVendor();
-    const res = await call(reviewCtl.createReview, { user: sv, body: { vendorId: String(vendor._id), rating: 5, comment: 'Ngon' } });
-    expect(res.statusCode).toBe(403);
-  });
-  test('REV-02 Đã nhận món → đánh giá được; đánh giá lần 2 bị chặn', async () => {
-    const sv = await makeUser('student');
-    const { vendor } = await makeVendor();
-    await Order.create({
-      user: sv._id, vendor: vendor._id, items: [], totalPrice: 30000, pickupSlot: '11:00 - 11:30',
-      status: 'Completed', paymentStatus: 'Paid', paymentMethod: 'wallet',
-    });
-    const first = await call(reviewCtl.createReview, { user: sv, body: { vendorId: String(vendor._id), rating: 5, comment: 'Ngon' } });
-    expect(first.statusCode).toBe(201);
-    const second = await call(reviewCtl.createReview, { user: sv, body: { vendorId: String(vendor._id), rating: 4, comment: 'Lần 2' } });
-    expect(second.statusCode).toBe(400);
-  });
-  test('REV-03 Số sao ngoài 1–5 → bị từ chối', async () => {
-    const sv = await makeUser('student');
-    const { vendor } = await makeVendor();
-    const res = await call(reviewCtl.createReview, { user: sv, body: { vendorId: String(vendor._id), rating: 7, comment: 'x' } });
-    expect(res.statusCode).toBe(400);
   });
 });
 

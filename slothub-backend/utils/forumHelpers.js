@@ -4,7 +4,29 @@ const ForumPostReward = require('../models/ForumPostReward');
 const VendorForumRule = require('../models/VendorForumRule');
 const VendorVoucher = require('../models/VendorVoucher');
 const Vendor = require('../models/Vendor');
+const Order = require('../models/Order');
 const { notifyStudent } = require('./persistence');
+
+/**
+ * Điều kiện "đã mua ở quầy" để được viết bài diễn đàn về quầy đó:
+ * đơn đã thanh toán và không bị huỷ / bị quầy từ chối.
+ * (Đơn payOS bỏ dở, đơn bị huỷ hay bị từ chối không tính — khách chưa thực sự dùng món của quầy.)
+ */
+const PURCHASED_ORDER_FILTER = {
+    paymentStatus: { $in: ['Paid', 'PartialRefunded'] },
+    status: { $nin: ['Cancelled', 'Rejected'] },
+};
+
+/**
+ * Danh sách quầy (vendor id dạng chuỗi) mà sinh viên đã từng mua.
+ * Dùng cho cả dropdown "Chọn món" khi viết bài và kiểm tra ở API tạo bài.
+ * @param {String} userId
+ * @returns {Promise<String[]>}
+ */
+const getPurchasedVendorIds = async (userId) => {
+    const ids = await Order.distinct('vendor', { user: userId, vendor: { $ne: null }, ...PURCHASED_ORDER_FILTER });
+    return ids.map(String);
+};
 
 /**
  * Checks if a post is approved.
@@ -267,5 +289,7 @@ module.exports = {
     ensurePostRewardFromGlobalRule,
     syncAllPostRewardsForVendor,
     issueVoucherFromReward,
-    checkForumRewardsForPost
+    checkForumRewardsForPost,
+    PURCHASED_ORDER_FILTER,
+    getPurchasedVendorIds
 };

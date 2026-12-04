@@ -9,6 +9,19 @@ import {
 
 const fmt = (n) => (Number(n) || 0).toLocaleString('vi-VN');
 
+/**
+ * Các kiểu kỳ của biểu đồ dòng tiền — khớp với PERIODS ở backend (utils/cashFlowPeriods.js).
+ *  - label  : chữ trên nút chọn kiểu kỳ
+ *  - unit   : đơn vị khi ghép số kỳ, VD "30 ngày", "12 tháng"
+ *  - column : tiêu đề cột thời gian trong bảng đối soát
+ *  - ranges : các lựa chọn số kỳ gần nhất; defaultRange: lựa chọn mặc định khi đổi kiểu kỳ
+ */
+const CHART_PERIODS = {
+  day: { label: 'Ngày', unit: 'ngày', column: 'Ngày', ranges: [7, 14, 30, 90], defaultRange: 7 },
+  month: { label: 'Tháng', unit: 'tháng', column: 'Tháng', ranges: [3, 6, 12], defaultRange: 6 },
+  year: { label: 'Năm', unit: 'năm', column: 'Năm', ranges: [3, 5], defaultRange: 3 },
+};
+
 const timeAgo = (dateStr) => {
   const diff = Date.now() - new Date(dateStr).getTime();
   const mins = Math.floor(diff / 60000);
@@ -43,7 +56,9 @@ const AdminDashboard = ({ onNavigateTab }) => {
   });
   const [chartData, setChartData] = useState([]);
   const [cashFlowMeta, setCashFlowMeta] = useState({ daily: [], summary: null, pending: {} });
-  const [chartDays, setChartDays] = useState(7);
+  // Biểu đồ dòng tiền: kiểu kỳ (ngày / tháng / năm) + số kỳ gần nhất (VD 30 ngày, 12 tháng, 5 năm)
+  const [chartPeriod, setChartPeriod] = useState('day');
+  const [chartRange, setChartRange] = useState(CHART_PERIODS.day.defaultRange);
   const [activity, setActivity] = useState({ notifications: [], pending: {} });
   const [loading, setLoading] = useState(true);
   const [chartLoading, setChartLoading] = useState(true);
@@ -53,7 +68,7 @@ const AdminDashboard = ({ onNavigateTab }) => {
       setChartLoading(true);
       const [statsRes, chartRes, activityRes] = await Promise.all([
         api.get('/admin/stats'),
-        api.get(`/admin/cash-flow?days=${chartDays}`),
+        api.get(`/admin/cash-flow?period=${chartPeriod}&range=${chartRange}`),
         api.get('/admin/activity?limit=12'),
       ]);
       setStatsData(statsRes.data);
@@ -74,7 +89,15 @@ const AdminDashboard = ({ onNavigateTab }) => {
       setLoading(false);
       setChartLoading(false);
     }
-  }, [chartDays]);
+  }, [chartPeriod, chartRange]);
+
+  /** Đổi kiểu kỳ → về số kỳ mặc định của kiểu đó (VD chuyển sang "Tháng" thì xem 6 tháng gần nhất) */
+  const changeChartPeriod = (period) => {
+    if (period === chartPeriod) return;
+    setChartPeriod(period);
+    setChartRange(CHART_PERIODS[period].defaultRange);
+  };
+  const chartRangeLabel = `${chartRange} ${CHART_PERIODS[chartPeriod].unit}`;
 
   useEffect(() => {
     loadDashboard();
@@ -215,30 +238,53 @@ const AdminDashboard = ({ onNavigateTab }) => {
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-6">
             <div>
               <h3 className="font-black text-lg">Biểu đồ dòng tiền</h3>
-              <p className="text-sm portal-muted font-medium">Đối soát theo ngày — nạp, đơn, phí sàn, rút</p>
+              <p className="text-sm portal-muted font-medium">
+                Đối soát theo {CHART_PERIODS[chartPeriod].unit} — nạp, đơn, phí sàn, rút · {chartRangeLabel} gần nhất
+              </p>
             </div>
-            <div className="flex gap-1 bg-[var(--portal-input-bg)] p-1 rounded-xl border border-[var(--portal-border)]">
-              {[7, 14, 30].map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => setChartDays(d)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-                    chartDays === d ? 'bg-[#F27124] text-white' : 'portal-muted hover:text-[var(--portal-text)]'
-                  }`}
-                >
-                  {d} ngày
-                </button>
-              ))}
+            <div className="flex flex-col items-stretch sm:items-end gap-2">
+              {/* Hàng 1: chọn kiểu kỳ — Ngày / Tháng / Năm */}
+              <div className="flex gap-1 bg-[var(--portal-input-bg)] p-1 rounded-xl border border-[var(--portal-border)]">
+                {Object.entries(CHART_PERIODS).map(([key, cfg]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => changeChartPeriod(key)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black ${
+                      chartPeriod === key ? 'bg-[#F27124] text-white' : 'portal-muted hover:text-[var(--portal-text)]'
+                    }`}
+                  >
+                    {cfg.label}
+                  </button>
+                ))}
+              </div>
+              {/* Hàng 2: chọn số kỳ gần nhất của kiểu đang chọn (VD 7 / 14 / 30 / 90 ngày) */}
+              <div className="flex gap-1 flex-wrap justify-end">
+                {CHART_PERIODS[chartPeriod].ranges.map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setChartRange(r)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                      chartRange === r
+                        ? 'border-[#F27124] text-[#F27124] bg-[#F27124]/10'
+                        : 'border-[var(--portal-border)] portal-muted hover:text-[var(--portal-text)]'
+                    }`}
+                  >
+                    {r} {CHART_PERIODS[chartPeriod].unit}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-          <AdminCashFlowChart data={chartData} loading={chartLoading} />
+          <AdminCashFlowChart data={chartData} loading={chartLoading} rangeLabel={chartRangeLabel} />
           <div className="mt-6 pt-6 border-t border-[var(--portal-border)]">
             <AdminCashFlowReconcile
               daily={cashFlowMeta.daily}
               summary={cashFlowMeta.summary}
               pending={cashFlowMeta.pending}
-              days={chartDays}
+              rangeLabel={chartRangeLabel}
+              periodLabel={CHART_PERIODS[chartPeriod].column}
             />
           </div>
         </div>

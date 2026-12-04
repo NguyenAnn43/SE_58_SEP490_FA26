@@ -13,6 +13,7 @@ const {
     ensurePostRewardFromGlobalRule,
     syncAllPostRewardsForVendor,
     isPostApproved,
+    getPurchasedVendorIds,
 } = require('../utils/forumHelpers');
 const { notifyStudent } = require('../utils/persistence');
 
@@ -28,6 +29,42 @@ const isVendorRole = (role) => role === 'vendor' || role === 'vendor_owner';
 
 const getMyVendor = async (userId) => Vendor.findOne({ owner: userId });
 
+// ===================== REALTIME DIỄN ĐÀN =====================
+// Bài đã duyệt là công khai → phát cho mọi client đang mở trang Diễn đàn (io.emit).
+//  forum_post_approved  { post }    — bài vừa được duyệt: chèn lên đầu danh sách
+//  forum_post_removed   { postId }  — bài bị ẩn / xoá: gỡ khỏi danh sách
+//  forum_moderation_updated { postId, status } — để trang kiểm duyệt của admin tự tải lại
+
+/** Thứ tự "mới nhất": bài vừa được duyệt (moderatedAt) lên đầu, bài cũ chưa có moderatedAt xếp theo ngày tạo */
+const NEWEST_SORT = { moderatedAt: -1, createdAt: -1 };
+
+/**
+ * Dựng bài viết giống một phần tử của GET /forum/posts (kèm reward + globalRule) để client chèn thẳng vào feed.
+ * hasVoted = false vì đây là bản phát chung cho mọi người (bài vừa duyệt chưa ai vote).
+ */
+const buildFeedPost = async (postId) => {
+    const post = await ForumPost.findById(postId).populate(POST_POPULATE).lean();
+    if (!post) return null;
+    const [reward, globalRule] = await Promise.all([
+        ForumPostReward.findOne({ post: post._id }).select('post interactionThreshold discountAmount status').lean(),
+        VendorForumRule.findOne({ vendor: post.vendor?._id || post.vendor, isActive: true }).lean(),
+    ]);
+    return { ...post, hasVoted: false, reward: reward || null, globalRule: globalRule || null };
+};
+
+/**
+ * Phát sự kiện realtime của diễn đàn (bỏ qua khi không có socket — VD trong test).
+ * Lỗi socket không được làm hỏng thao tác chính (duyệt / từ chối / xoá) nên chỉ log.
+ */
+const emitForum = (req, event, payload) => {
+    try {
+        const io = req?.app?.get('socketio');
+        if (io) io.emit(event, payload);
+    } catch (e) {
+        console.error('[forum socket]', e.message);
+    }
+};
+
 // [GET] Danh sách bài viết forum
 const listPosts = async (req, res) => {
     try {
@@ -37,7 +74,7 @@ const listPosts = async (req, res) => {
         if (menuItemId) filter.menuItem = menuItemId;
 
         const sortOpt =
-            sort === 'new' ? { createdAt: -1 }
+            sort === 'new' ? NEWEST_SORT
                 : sort === 'interactions' ? { interactionCount: -1 }
                     : { voteCount: -1 };
 
@@ -177,6 +214,13 @@ const createPost = async (req, res) => {
         const menuItem = await MenuItem.findById(menuItemId).populate('vendor', 'name');
         if (!menuItem) return res.status(404).json({ message: 'Món không tồn tại' });
 
+        // Chỉ được viết bài về quầy mình đã từng mua (chặn cả khi client gửi thẳng menuItemId)
+        const vendorId = String(menuItem.vendor?._id || menuItem.vendor);
+        const purchased = await getPurchasedVendorIds(req.user.id);
+        if (!purchased.includes(vendorId)) {
+            return res.status(403).json({ message: 'Bạn chỉ viết bài được về quầy mình đã từng đặt mua.' });
+        }
+
         const post = await ForumPost.create({
             author: req.user.id,
             menuItem: menuItem._id,
@@ -201,6 +245,8 @@ const createPost = async (req, res) => {
         } catch (e) {
             console.error('[createPost notify]', e.message);
         }
+        // Trang kiểm duyệt của admin tự hiện bài chờ duyệt mới
+        emitForum(req, 'forum_moderation_updated', { postId: String(post._id), status: 'pending' });
 
         return res.status(201).json({
             message: 'Đã gửi bài! Admin sẽ duyệt trước khi hiển thị công khai.',
@@ -277,6 +323,33 @@ const addComment = async (req, res) => {
         });
     } catch (err) {
         return res.status(500).json({ message: 'Lỗi bình luận' });
+    }
+};
+
+// [GET] /forum/postable-items — Món sinh viên được chọn khi viết bài
+// Chỉ gồm món của các quầy sinh viên đã từng mua (đơn đã thanh toán, không huỷ / bị từ chối),
+// gom theo quầy để dropdown hiển thị dạng nhóm "Quầy A → các món".
+const getPostableMenuItems = async (req, res) => {
+    try {
+        if (req.user.role !== 'student') {
+            return res.status(403).json({ message: 'Chỉ sinh viên' });
+        }
+        const vendorIds = await getPurchasedVendorIds(req.user.id);
+        if (!vendorIds.length) return res.json({ vendors: [], items: [] });
+
+        const [vendors, items] = await Promise.all([
+            Vendor.find({ _id: { $in: vendorIds } }).select('name imageUrl').sort({ name: 1 }).lean(),
+            MenuItem.find({ vendor: { $in: vendorIds } })
+                .select('name price imageUrl vendor')
+                .populate('vendor', 'name')
+                .sort({ name: 1 })
+                .lean(),
+        ]);
+
+        return res.json({ vendors, items });
+    } catch (err) {
+        console.error('[getPostableMenuItems]', err);
+        return res.status(500).json({ message: 'Lỗi tải danh sách món' });
     }
 };
 
@@ -565,6 +638,11 @@ const approveAdminPost = async (req, res) => {
             type: 'SYSTEM',
         });
 
+        // Realtime: bài vừa duyệt hiện ngay trên đầu trang Diễn đàn của mọi người
+        const feedPost = await buildFeedPost(post._id);
+        if (feedPost) emitForum(req, 'forum_post_approved', { post: feedPost });
+        emitForum(req, 'forum_moderation_updated', { postId: String(post._id), status: 'approved' });
+
         return res.json({ message: 'Đã duyệt bài viết', post });
     } catch (err) {
         return res.status(500).json({ message: 'Lỗi duyệt bài' });
@@ -593,6 +671,10 @@ const rejectAdminPost = async (req, res) => {
             type: 'SYSTEM',
         });
 
+        // Bài từng được duyệt rồi bị từ chối lại → gỡ khỏi feed đang mở
+        emitForum(req, 'forum_post_removed', { postId: String(post._id) });
+        emitForum(req, 'forum_moderation_updated', { postId: String(post._id), status: 'rejected' });
+
         return res.json({ message: 'Đã từ chối bài viết', post });
     } catch (err) {
         return res.status(500).json({ message: 'Lỗi từ chối bài' });
@@ -610,6 +692,9 @@ const deleteAdminPost = async (req, res) => {
         post.moderatedAt = new Date();
         await post.save();
 
+        emitForum(req, 'forum_post_removed', { postId: String(post._id) });
+        emitForum(req, 'forum_moderation_updated', { postId: String(post._id), status: 'deleted' });
+
         return res.json({ message: 'Đã xóa bài viết khỏi diễn đàn' });
     } catch (err) {
         return res.status(500).json({ message: 'Lỗi xóa bài' });
@@ -625,6 +710,7 @@ module.exports = {
     addComment,
     getMyVouchers,
     getMyPosts,
+    getPostableMenuItems,
     getVendorForumRule,
     setVendorForumRule,
     getVendorForumPosts,

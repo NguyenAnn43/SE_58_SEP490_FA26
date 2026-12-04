@@ -6,7 +6,8 @@ const messageSchema = new mongoose.Schema({
     body: { type: String, required: true, maxlength: 2000 },
     messageType: {
         type: String,
-        enum: ['TEXT', 'REPORT'],
+        // SYSTEM: tin hệ thống trong hội thoại (VD chủ quầy mời / admin tham gia / kết thúc hỗ trợ)
+        enum: ['TEXT', 'REPORT', 'SYSTEM'],
         default: 'TEXT'
     },
     reportId: { type: mongoose.Schema.Types.ObjectId, ref: 'Report' },

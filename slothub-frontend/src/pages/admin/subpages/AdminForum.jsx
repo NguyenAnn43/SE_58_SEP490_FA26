@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import api from '../../../api/axios';
 import { appAlert, appConfirm } from '../../../utils/appAlert';
+import { connectUserSocket } from '../../../utils/socket';
 import {
   CheckCircle, XCircle, Trash2, Loader2, MessageSquare, Store, User, Clock
 } from 'lucide-react';
@@ -20,8 +21,12 @@ const AdminForum = () => {
   const [rejectId, setRejectId] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
 
-  const fetchPosts = useCallback(async () => {
-    setLoading(true);
+  /**
+   * Tải danh sách bài theo tab.
+   * @param {boolean} silent true = cập nhật nền (từ socket), không hiện spinner che danh sách
+   */
+  const fetchPosts = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await api.get('/forum/admin/posts', { params: { status: tab } });
       setPosts(res.data.posts || []);
@@ -35,6 +40,14 @@ const AdminForum = () => {
 
   useEffect(() => {
     fetchPosts();
+  }, [fetchPosts]);
+
+  // Realtime: sinh viên gửi bài mới / admin khác duyệt-từ chối-xoá → danh sách và số bài chờ tự cập nhật
+  useEffect(() => {
+    const s = connectUserSocket();
+    const onModeration = () => fetchPosts(true);
+    s.on('forum_moderation_updated', onModeration);
+    return () => s.off('forum_moderation_updated', onModeration);
   }, [fetchPosts]);
 
   const handleApprove = async (id) => {

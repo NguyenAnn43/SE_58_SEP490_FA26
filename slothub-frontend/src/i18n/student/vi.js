@@ -336,6 +336,8 @@ const vi = {
     title: 'Diễn đàn Món ngon',
     subtitle: 'Chia sẻ, vote món ngon nhất giữa các quầy — nhận voucher từ chủ quầy!',
     tabPosts: 'Bài viết',
+    // Nhãn trên bài vừa được admin duyệt (nhận realtime)
+    justApproved: 'Mới duyệt',
     tabLeaderboard: 'BXH món ngon',
     newPost: 'Viết bài',
     vote: 'Vote',
@@ -352,6 +354,9 @@ const vi = {
     voucherHint: 'Nhập mã khi thanh toán tại quầy tương ứng',
     pickDish: 'Chọn món ăn',
     pickDishPlaceholder: '-- Chọn món từ thực đơn --',
+    // Chỉ viết bài được về quầy đã từng mua (đơn đã thanh toán, không huỷ / bị từ chối)
+    pickDishOnlyPurchased: 'Chỉ hiện món của các quầy bạn đã từng đặt mua.',
+    noPurchasedStalls: 'Bạn chưa mua món ở quầy nào. Hãy đặt món trước rồi quay lại chia sẻ cảm nhận nhé!',
     postTitle: 'Tiêu đề',
     postTitlePlaceholder: 'VD: Cơm gà quầy A ngon nhất hôm nay!',
     postContent: 'Nội dung review',
@@ -377,13 +382,6 @@ const vi = {
     expiresOn: 'HSD',
     writeReview: 'Chia sẻ món ngon',
     topRank: 'Hạng {{rank}}',
-  },
-  stallReviews: {
-    title: 'Đánh giá quầy',
-    empty: 'Quầy chưa có đánh giá nào. Nhận món xong, bạn có thể đánh giá trong Lịch sử đơn hàng.',
-    count: '{{count}} đánh giá',
-    viewAll: 'Xem đánh giá',
-    close: 'Đóng',
   },
   notifications: {
     title: 'Thông báo',
