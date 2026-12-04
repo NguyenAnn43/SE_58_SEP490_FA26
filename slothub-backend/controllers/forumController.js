@@ -29,6 +29,42 @@ const isVendorRole = (role) => role === 'vendor' || role === 'vendor_owner';
 
 const getMyVendor = async (userId) => Vendor.findOne({ owner: userId });
 
+// ===================== REALTIME DIỄN ĐÀN =====================
+// Bài đã duyệt là công khai → phát cho mọi client đang mở trang Diễn đàn (io.emit).
+//  forum_post_approved  { post }    — bài vừa được duyệt: chèn lên đầu danh sách
+//  forum_post_removed   { postId }  — bài bị ẩn / xoá: gỡ khỏi danh sách
+//  forum_moderation_updated { postId, status } — để trang kiểm duyệt của admin tự tải lại
+
+/** Thứ tự "mới nhất": bài vừa được duyệt (moderatedAt) lên đầu, bài cũ chưa có moderatedAt xếp theo ngày tạo */
+const NEWEST_SORT = { moderatedAt: -1, createdAt: -1 };
+
+/**
+ * Dựng bài viết giống một phần tử của GET /forum/posts (kèm reward + globalRule) để client chèn thẳng vào feed.
+ * hasVoted = false vì đây là bản phát chung cho mọi người (bài vừa duyệt chưa ai vote).
+ */
+const buildFeedPost = async (postId) => {
+    const post = await ForumPost.findById(postId).populate(POST_POPULATE).lean();
+    if (!post) return null;
+    const [reward, globalRule] = await Promise.all([
+        ForumPostReward.findOne({ post: post._id }).select('post interactionThreshold discountAmount status').lean(),
+        VendorForumRule.findOne({ vendor: post.vendor?._id || post.vendor, isActive: true }).lean(),
+    ]);
+    return { ...post, hasVoted: false, reward: reward || null, globalRule: globalRule || null };
+};
+
+/**
+ * Phát sự kiện realtime của diễn đàn (bỏ qua khi không có socket — VD trong test).
+ * Lỗi socket không được làm hỏng thao tác chính (duyệt / từ chối / xoá) nên chỉ log.
+ */
+const emitForum = (req, event, payload) => {
+    try {
+        const io = req?.app?.get('socketio');
+        if (io) io.emit(event, payload);
+    } catch (e) {
+        console.error('[forum socket]', e.message);
+    }
+};
+
 // [GET] Danh sách bài viết forum
 const listPosts = async (req, res) => {
     try {
@@ -38,7 +74,7 @@ const listPosts = async (req, res) => {
         if (menuItemId) filter.menuItem = menuItemId;
 
         const sortOpt =
-            sort === 'new' ? { createdAt: -1 }
+            sort === 'new' ? NEWEST_SORT
                 : sort === 'interactions' ? { interactionCount: -1 }
                     : { voteCount: -1 };
 
@@ -209,6 +245,8 @@ const createPost = async (req, res) => {
         } catch (e) {
             console.error('[createPost notify]', e.message);
         }
+        // Trang kiểm duyệt của admin tự hiện bài chờ duyệt mới
+        emitForum(req, 'forum_moderation_updated', { postId: String(post._id), status: 'pending' });
 
         return res.status(201).json({
             message: 'Đã gửi bài! Admin sẽ duyệt trước khi hiển thị công khai.',
@@ -600,6 +638,11 @@ const approveAdminPost = async (req, res) => {
             type: 'SYSTEM',
         });
 
+        // Realtime: bài vừa duyệt hiện ngay trên đầu trang Diễn đàn của mọi người
+        const feedPost = await buildFeedPost(post._id);
+        if (feedPost) emitForum(req, 'forum_post_approved', { post: feedPost });
+        emitForum(req, 'forum_moderation_updated', { postId: String(post._id), status: 'approved' });
+
         return res.json({ message: 'Đã duyệt bài viết', post });
     } catch (err) {
         return res.status(500).json({ message: 'Lỗi duyệt bài' });
@@ -628,6 +671,10 @@ const rejectAdminPost = async (req, res) => {
             type: 'SYSTEM',
         });
 
+        // Bài từng được duyệt rồi bị từ chối lại → gỡ khỏi feed đang mở
+        emitForum(req, 'forum_post_removed', { postId: String(post._id) });
+        emitForum(req, 'forum_moderation_updated', { postId: String(post._id), status: 'rejected' });
+
         return res.json({ message: 'Đã từ chối bài viết', post });
     } catch (err) {
         return res.status(500).json({ message: 'Lỗi từ chối bài' });
@@ -644,6 +691,9 @@ const deleteAdminPost = async (req, res) => {
         post.moderatedBy = req.user.id;
         post.moderatedAt = new Date();
         await post.save();
+
+        emitForum(req, 'forum_post_removed', { postId: String(post._id) });
+        emitForum(req, 'forum_moderation_updated', { postId: String(post._id), status: 'deleted' });
 
         return res.json({ message: 'Đã xóa bài viết khỏi diễn đàn' });
     } catch (err) {

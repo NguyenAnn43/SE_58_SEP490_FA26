@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useContext, useCallback } from 'react';
+import React, { useState, useEffect, useContext, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import { useLocale } from '../context/LocaleContext';
 import { appAlert } from '../utils/appAlert';
+import { connectUserSocket } from '../utils/socket';
 import BrandLogo from '../components/BrandLogo';
 import LanguageToggle from '../components/LanguageToggle';
 import {
@@ -126,9 +127,13 @@ const Forum = () => {
   const [showCreate, setShowCreate] = useState(false);
   const [menuItems, setMenuItems] = useState([]);
   const [form, setForm] = useState({ menuItemId: '', title: '', content: '', rating: 5 });
+  // Bài vừa được admin duyệt (nhận qua socket) → viền nổi bật + nhãn "Mới" trong vài giây
+  const [freshPostIds, setFreshPostIds] = useState([]);
+  const freshTimers = useRef([]);
 
+  // Feed mặc định "mới nhất": bài vừa được duyệt nằm trên cùng (server sắp theo thời điểm duyệt)
   const fetchPosts = useCallback(async () => {
-    const res = await api.get('/forum/posts', { params: { sort: 'votes' } });
+    const res = await api.get('/forum/posts', { params: { sort: 'new' } });
     setPosts(res.data.posts || []);
   }, []);
 
@@ -165,6 +170,51 @@ const Forum = () => {
     };
     load();
   }, [user, navigate, fetchPosts, fetchLeaderboard, fetchVouchers, fetchMyPending]);
+
+  // ===== Realtime: admin duyệt / gỡ bài → cập nhật feed ngay, không cần tải lại trang =====
+  useEffect(() => {
+    const myId = user?._id || user?.id;
+    if (!myId) return undefined;
+    const s = connectUserSocket(myId);
+
+    /** Bài vừa duyệt: chèn lên đầu (bỏ bản cũ nếu đã có), gỡ khỏi "bài chờ duyệt" của chính mình */
+    const onApproved = ({ post } = {}) => {
+      if (!post?._id) return;
+      const id = String(post._id);
+      setPosts((prev) => [post, ...prev.filter((p) => String(p._id) !== id)]);
+      setMyPendingPosts((prev) => prev.filter((p) => String(p._id) !== id));
+      setFreshPostIds((prev) => [...new Set([...prev, id])]);
+      // Tắt nhãn "Mới" sau 8 giây
+      const timer = setTimeout(() => setFreshPostIds((prev) => prev.filter((x) => x !== id)), 8000);
+      freshTimers.current.push(timer);
+      // Bảng xếp hạng có thể đổi khi thêm bài mới
+      fetchLeaderboard().catch(() => {});
+    };
+
+    /** Bài bị từ chối / xoá: gỡ khỏi feed, đóng chi tiết nếu đang xem đúng bài đó */
+    const onRemoved = ({ postId } = {}) => {
+      if (!postId) return;
+      const id = String(postId);
+      setPosts((prev) => prev.filter((p) => String(p._id) !== id));
+      setSelectedPost((prev) => (prev && String(prev._id) === id ? null : prev));
+      fetchMyPending().catch(() => {});
+    };
+
+    // Kết nối lại sau khi mất mạng → tải lại để bù các sự kiện bị lỡ
+    const onReconnect = () => { fetchPosts().catch(() => {}); fetchMyPending().catch(() => {}); };
+
+    s.on('forum_post_approved', onApproved);
+    s.on('forum_post_removed', onRemoved);
+    s.io.on('reconnect', onReconnect);
+    return () => {
+      s.off('forum_post_approved', onApproved);
+      s.off('forum_post_removed', onRemoved);
+      s.io.off('reconnect', onReconnect);
+    };
+  }, [user, fetchPosts, fetchLeaderboard, fetchMyPending]);
+
+  // Dọn các timer nhãn "Mới" khi rời trang
+  useEffect(() => () => freshTimers.current.forEach(clearTimeout), []);
 
   const openPost = async (post) => {
     try {
@@ -586,13 +636,16 @@ const Forum = () => {
                 const { threshold, amount } = getRewardMeta(post);
                 const pct = getProgressPct(post.interactionCount, threshold);
                 const isSelected = selectedPost?._id === post._id;
+                const isFresh = freshPostIds.includes(String(post._id));
 
                 return (
                   <article
                     key={post._id}
                     className={`group bg-white rounded-[1.75rem] border overflow-hidden cursor-pointer transition-all duration-300 hover:shadow-xl hover:shadow-orange-100/50 hover:-translate-y-0.5 ${isSelected
                         ? 'border-[#F27124] ring-2 ring-[#F27124]/25 shadow-lg shadow-orange-100/60'
-                        : 'border-gray-100 shadow-sm'
+                        : isFresh
+                          ? 'border-green-400 ring-2 ring-green-400/30 shadow-lg shadow-green-100/60'
+                          : 'border-gray-100 shadow-sm'
                       }`}
                     onClick={() => openPost(post)}
                   >
@@ -604,6 +657,11 @@ const Forum = () => {
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
                       <div className="absolute top-3 left-3 flex gap-2">
+                        {isFresh && (
+                          <span className="inline-flex items-center gap-1 bg-green-500 text-white px-2 py-1 rounded-lg text-[10px] font-black animate-pulse">
+                            <Sparkles size={10} /> {t('forum.justApproved')}
+                          </span>
+                        )}
                         <span className="inline-flex items-center gap-1 bg-white/95 backdrop-blur px-2 py-1 rounded-lg text-xs font-black text-amber-600">
                           <Star size={11} className="fill-amber-400 text-amber-400" />
                           {post.rating}

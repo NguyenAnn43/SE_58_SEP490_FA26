@@ -25,5 +25,7 @@ forumPostSchema.index({ vendor: 1, createdAt: -1 });
 forumPostSchema.index({ voteCount: -1 });
 forumPostSchema.index({ interactionCount: -1 });
 forumPostSchema.index({ status: 1, createdAt: -1 });
+// Feed "Mới nhất": bài vừa được duyệt lên đầu (GET /forum/posts?sort=new)
+forumPostSchema.index({ moderatedAt: -1, createdAt: -1 });
 
 module.exports = mongoose.model('ForumPost', forumPostSchema);

@@ -336,6 +336,8 @@ const vi = {
     title: 'Diễn đàn Món ngon',
     subtitle: 'Chia sẻ, vote món ngon nhất giữa các quầy — nhận voucher từ chủ quầy!',
     tabPosts: 'Bài viết',
+    // Nhãn trên bài vừa được admin duyệt (nhận realtime)
+    justApproved: 'Mới duyệt',
     tabLeaderboard: 'BXH món ngon',
     newPost: 'Viết bài',
     vote: 'Vote',

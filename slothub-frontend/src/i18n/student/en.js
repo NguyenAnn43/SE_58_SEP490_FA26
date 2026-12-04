@@ -336,6 +336,8 @@ const en = {
     title: 'Food Forum',
     subtitle: 'Share and vote for the best dishes across stalls — earn vouchers from vendors!',
     tabPosts: 'Posts',
+    // Nhãn trên bài vừa được admin duyệt (nhận realtime)
+    justApproved: 'Just approved',
     tabLeaderboard: 'Top dishes',
     newPost: 'New post',
     vote: 'Vote',
