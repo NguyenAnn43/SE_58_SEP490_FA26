@@ -13,7 +13,6 @@ import ImageSearchButton from '../components/ImageSearchButton';
 import { CART_UPDATED_EVENT } from '../components/ChatWidget';
 import PickupSlotFilter from '../components/PickupSlotFilter';
 import VendorStallFilter from '../components/VendorStallFilter';
-import StallReviewsPanel from '../components/StallReviewsPanel';
 import NotificationBell from '../components/NotificationBell';
 import { pickDefaultSlotId, MENU_VIEW_SLOT_STORAGE_KEY } from '../utils/vendorHours';
 import { useLocale } from '../context/LocaleContext';
@@ -642,12 +641,7 @@ const Home = () => {
               selectedVendorId={selectedVendorId}
               onSelect={setSelectedVendorId}
             />
-            {selectedVendorId && (
-              <StallReviewsPanel
-                vendorId={selectedVendorId}
-                vendorName={stallList.find((v) => String(v._id) === selectedVendorId)?.name}
-              />
-            )}
+            {/* Trang chủ chỉ hiển thị đánh giá MÓN (sao trên thẻ món + chi tiết món); đánh giá quầy không hiện ở đây */}
             <PickupSlotFilter
               variant="menuView"
               timeSlots={timeSlots}
@@ -866,13 +860,7 @@ const Home = () => {
             onSelect={setSelectedVendorId}
           />
 
-          {selectedVendorId && (
-            <StallReviewsPanel
-              compact
-              vendorId={selectedVendorId}
-              vendorName={stallList.find((v) => String(v._id) === selectedVendorId)?.name}
-            />
-          )}
+          {/* Không hiện đánh giá quầy ở thanh lọc — điểm sao của quầy tính từ đánh giá các món */}
 
           <PickupSlotFilter
             layout="vertical"
