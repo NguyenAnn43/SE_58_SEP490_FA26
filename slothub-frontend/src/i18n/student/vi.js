@@ -352,6 +352,9 @@ const vi = {
     voucherHint: 'Nhập mã khi thanh toán tại quầy tương ứng',
     pickDish: 'Chọn món ăn',
     pickDishPlaceholder: '-- Chọn món từ thực đơn --',
+    // Chỉ viết bài được về quầy đã từng mua (đơn đã thanh toán, không huỷ / bị từ chối)
+    pickDishOnlyPurchased: 'Chỉ hiện món của các quầy bạn đã từng đặt mua.',
+    noPurchasedStalls: 'Bạn chưa mua món ở quầy nào. Hãy đặt món trước rồi quay lại chia sẻ cảm nhận nhé!',
     postTitle: 'Tiêu đề',
     postTitlePlaceholder: 'VD: Cơm gà quầy A ngon nhất hôm nay!',
     postContent: 'Nội dung review',

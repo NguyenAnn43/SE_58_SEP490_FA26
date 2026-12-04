@@ -352,6 +352,9 @@ const en = {
     voucherHint: 'Apply at checkout for the matching stall',
     pickDish: 'Pick a dish',
     pickDishPlaceholder: '-- Select from menu --',
+    // Posts are only allowed about stalls the student has bought from
+    pickDishOnlyPurchased: 'Only dishes from stalls you have ordered from are shown.',
+    noPurchasedStalls: "You haven't bought from any stall yet. Order something first, then come back to share your review!",
     postTitle: 'Title',
     postTitlePlaceholder: 'e.g. Best fried rice at stall A!',
     postContent: 'Review content',

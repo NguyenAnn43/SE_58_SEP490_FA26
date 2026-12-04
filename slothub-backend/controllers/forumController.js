@@ -13,6 +13,7 @@ const {
     ensurePostRewardFromGlobalRule,
     syncAllPostRewardsForVendor,
     isPostApproved,
+    getPurchasedVendorIds,
 } = require('../utils/forumHelpers');
 const { notifyStudent } = require('../utils/persistence');
 
@@ -177,6 +178,13 @@ const createPost = async (req, res) => {
         const menuItem = await MenuItem.findById(menuItemId).populate('vendor', 'name');
         if (!menuItem) return res.status(404).json({ message: 'Món không tồn tại' });
 
+        // Chỉ được viết bài về quầy mình đã từng mua (chặn cả khi client gửi thẳng menuItemId)
+        const vendorId = String(menuItem.vendor?._id || menuItem.vendor);
+        const purchased = await getPurchasedVendorIds(req.user.id);
+        if (!purchased.includes(vendorId)) {
+            return res.status(403).json({ message: 'Bạn chỉ viết bài được về quầy mình đã từng đặt mua.' });
+        }
+
         const post = await ForumPost.create({
             author: req.user.id,
             menuItem: menuItem._id,
@@ -277,6 +285,33 @@ const addComment = async (req, res) => {
         });
     } catch (err) {
         return res.status(500).json({ message: 'Lỗi bình luận' });
+    }
+};
+
+// [GET] /forum/postable-items — Món sinh viên được chọn khi viết bài
+// Chỉ gồm món của các quầy sinh viên đã từng mua (đơn đã thanh toán, không huỷ / bị từ chối),
+// gom theo quầy để dropdown hiển thị dạng nhóm "Quầy A → các món".
+const getPostableMenuItems = async (req, res) => {
+    try {
+        if (req.user.role !== 'student') {
+            return res.status(403).json({ message: 'Chỉ sinh viên' });
+        }
+        const vendorIds = await getPurchasedVendorIds(req.user.id);
+        if (!vendorIds.length) return res.json({ vendors: [], items: [] });
+
+        const [vendors, items] = await Promise.all([
+            Vendor.find({ _id: { $in: vendorIds } }).select('name imageUrl').sort({ name: 1 }).lean(),
+            MenuItem.find({ vendor: { $in: vendorIds } })
+                .select('name price imageUrl vendor')
+                .populate('vendor', 'name')
+                .sort({ name: 1 })
+                .lean(),
+        ]);
+
+        return res.json({ vendors, items });
+    } catch (err) {
+        console.error('[getPostableMenuItems]', err);
+        return res.status(500).json({ message: 'Lỗi tải danh sách món' });
     }
 };
 
@@ -625,6 +660,7 @@ module.exports = {
     addComment,
     getMyVouchers,
     getMyPosts,
+    getPostableMenuItems,
     getVendorForumRule,
     setVendorForumRule,
     getVendorForumPosts,
