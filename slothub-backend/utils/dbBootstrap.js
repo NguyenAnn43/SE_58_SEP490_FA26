@@ -34,7 +34,6 @@ const bootstrapDatabase = async () => {
     require('../models/Notification');
     require('../models/TimeSlot');
     require('../models/Category');
-    require('../models/Review');
     require('../models/Report');
     require('../models/Conversation');
     require('../models/Message');

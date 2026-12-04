@@ -60,7 +60,6 @@ startMealPlanJobs(app);
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes'); 
 const uploadRoutes = require('./routes/uploadRoutes'); 
-const reviewRoutes = require('./routes/reviewRoutes');
 const dashboardRoutes = require('./routes/dashboardRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const chatRoutes = require('./routes/chatRoutes');
@@ -84,7 +83,7 @@ const forumRoutes = require('./routes/forumRoutes');
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/upload', uploadRoutes);
-app.use('/api/reviews', reviewRoutes);
+// (Đã bỏ /api/reviews — đánh giá quầy; chỉ còn đánh giá món: /api/menuitems/:id/reviews)
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/payment', paymentRoutes);
 app.use('/api/chat', chatRoutes);
