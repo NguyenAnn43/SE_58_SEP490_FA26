@@ -198,7 +198,7 @@ const updateTransactionStatus = async (req, res) => {
             return res.status(400).json({ message: 'Trạng thái duyệt không hợp lệ!' });
         }
 
-        // Chốt trạng thái nguyên tử: lệnh rút có thể vừa được webhook ngân hàng tự duyệt
+        // Chốt trạng thái nguyên tử: 2 admin (hoặc bấm 2 lần) cùng xử lý 1 lệnh
         // → tránh vừa báo "đã chuyển" vừa hoàn tiền vào ví (hoặc cộng tiền nạp 2 lần)
         const claim = { status, processedAt: new Date() };
         if (transferRef?.trim()) claim.transferRef = transferRef.trim();
@@ -260,7 +260,7 @@ const updateTransactionStatus = async (req, res) => {
         }
 
         if (transaction.type === 'WITHDRAW' || transaction.type === 'PAYOUT') {
-            emitWithdrawUpdated(req, transaction, 'admin');
+            emitWithdrawUpdated(req, transaction);
         }
 
         await logAudit({
