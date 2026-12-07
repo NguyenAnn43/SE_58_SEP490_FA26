@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useContext, useMemo } from 'react';
 import api from '../api/axios';
+import { connectUserSocket } from '../utils/socket';
 import { AuthContext } from '../context/AuthContext';
 import { useLocale } from '../context/LocaleContext';
 import { 
@@ -27,6 +28,20 @@ const WalletWidget = ({ isOpen, onClose }) => {
       setAmount('');
     }
   // 🌟 ĐÃ XÓA 'user' VÀ 'fetchBalance' ĐỂ CHỐNG LẶP VÔ HẠN (CHỐNG GIẬT MÀN HÌNH)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
+  // Ví đang mở mà admin vừa chuyển khoản / từ chối lệnh rút → cập nhật lịch sử ngay (realtime)
+  useEffect(() => {
+    if (!isOpen || !user) return undefined;
+    const s = connectUserSocket();
+    const onNoti = (noti) => {
+      if (!['WITHDRAW_CONFIRMED', 'WITHDRAW_REJECTED', 'REFUND_SUCCESS'].includes(noti?.type)) return;
+      fetchTransactions();
+      fetchBalance?.();
+    };
+    s.on('student_notification', onNoti);
+    return () => s.off('student_notification', onNoti);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 

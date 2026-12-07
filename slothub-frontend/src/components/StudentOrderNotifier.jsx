@@ -12,6 +12,9 @@ const ALERT_META = {
   ORDER_APPROVED: { type: 'info', icon: '👨‍🍳' },
   ORDER_READY: { type: 'info', icon: '🔔' },
   ORDER_COMPLETED: { type: 'success', icon: '✅' },
+  // Lệnh rút tiền: admin chuyển khoản xong (ngân hàng tự xác nhận) / bị từ chối
+  WITHDRAW_CONFIRMED: { type: 'success', icon: '🏦' },
+  WITHDRAW_REJECTED: { type: 'warning', icon: '↩️' },
 };
 // Khi mở app: chỉ nhắc lại các thông báo quan trọng bị lỡ (bị từ chối / hoàn tiền)
 const MISSED_TYPES = ['ORDER_REJECTED', 'REFUND_SUCCESS', 'REFUND_FAILED'];
@@ -74,7 +77,7 @@ const StudentOrderNotifier = () => {
     const onNotification = (noti) => {
       if (!ALERT_META[noti?.type] || shownRef.current.has(String(noti._id))) return;
       shownRef.current.add(String(noti._id));
-      if (noti.type === 'REFUND_SUCCESS') fetchBalance?.();
+      if (['REFUND_SUCCESS', 'WITHDRAW_CONFIRMED', 'WITHDRAW_REJECTED'].includes(noti.type)) fetchBalance?.();
       pending.push(noti);
       if (timer) clearTimeout(timer);
       timer = setTimeout(flush, 700);
