@@ -1,11 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import api from '../../../api/axios';
 import { appConfirm, appAlert } from '../../../utils/appAlert';
-import { CheckCircle, XCircle, Clock, ArrowLeftRight, QrCode, Building, CreditCard, User, Send } from 'lucide-react';
+import { connectUserSocket } from '../../../utils/socket';
+import { CheckCircle, XCircle, Clock, ArrowLeftRight, QrCode, Building, CreditCard, User, Send, Loader2 } from 'lucide-react';
 
 const isPayosDeposit = (tx) => tx.type === 'DEPOSIT' && tx.paymentMethod === 'PAYOS';
 /** Lệnh rút có TK ngân hàng → admin duyệt trong hộp thoại QR (chỉ hiện 2 nút: QR + Từ chối) */
 const isBankWithdrawal = (tx) => (tx.type === 'WITHDRAW' || tx.type === 'PAYOUT') && !!tx.bankInfo;
+/** Nội dung CK của lệnh rút — khớp utils/withdrawCode.js phía backend để webhook ngân hàng tự duyệt */
+const withdrawCodeOf = (id) => `SHRUT${String(id || '').slice(-8).toUpperCase()}`;
+
+const vietQrUrl = (tx) => {
+  const { bankName, accountNumber, accountName } = tx.bankInfo;
+  const params = new URLSearchParams({
+    amount: String(tx.amount || 0),
+    addInfo: withdrawCodeOf(tx._id),
+    accountName: accountName || '',
+  });
+  return `https://img.vietqr.io/image/${encodeURIComponent(bankName)}-${encodeURIComponent(accountNumber)}-compact.png?${params}`;
+};
 
 const getTxLabel = (tx) => {
   if (isPayosDeposit(tx)) return { text: 'Nạp tiền (payOS, tự động)', class: 'bg-blue-500/10 text-blue-400 border border-blue-500/20' };
@@ -28,6 +41,31 @@ const AdminTransactions = () => {
   const [transferRef, setTransferRef] = useState('');
   const [adminNote, setAdminNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [showManual, setShowManual] = useState(false);
+  const qrModalRef = useRef(null);
+  qrModalRef.current = qrModalTx;
+
+  // Realtime: ngân hàng báo đã chuyển (webhook SePay) hoặc admin khác vừa xử lý → làm mới danh sách,
+  // hộp thoại QR đang mở cho đúng lệnh đó tự đóng
+  useEffect(() => {
+    const s = connectUserSocket();
+    const onWithdrawUpdated = (payload) => {
+      setFetchTrigger((prev) => prev + 1);
+      const open = qrModalRef.current;
+      if (!open || String(open._id) !== String(payload?.transactionId)) return;
+      setQrModalTx(null);
+      setShowManual(false);
+      if (payload.status === 'SUCCESS') {
+        const who = open.type === 'PAYOUT' ? 'chủ quầy' : 'sinh viên';
+        appAlert(
+          `Ngân hàng đã xác nhận chuyển ${Number(open.amount || 0).toLocaleString('vi-VN')}đ. Lệnh rút đã tự động duyệt và ${who} đã nhận thông báo.`,
+          { type: 'success', title: '✅ Chuyển khoản thành công' }
+        );
+      }
+    };
+    s.on('admin_withdraw_updated', onWithdrawUpdated);
+    return () => s.off('admin_withdraw_updated', onWithdrawUpdated);
+  }, []);
 
   useEffect(() => {
     const fetchTransactions = async () => {
@@ -182,7 +220,7 @@ const AdminTransactions = () => {
                       <div className="flex justify-center gap-2">
                         {/* RÚT TIỀN: quét QR chuyển khoản rồi duyệt ngay trong hộp thoại QR */}
                         {isBankWithdrawal(tx) ? (
-                          <button onClick={() => { setTransferRef(''); setAdminNote(''); setQrModalTx(tx); }} className="p-2 bg-orange-500/10 text-[#F27124] hover:bg-[#F27124] hover:text-[var(--portal-text)] rounded-xl transition-all" title="Quét mã QR chuyển tiền & duyệt">
+                          <button onClick={() => { setTransferRef(''); setAdminNote(''); setShowManual(false); setQrModalTx(tx); }} className="p-2 bg-orange-500/10 text-[#F27124] hover:bg-[#F27124] hover:text-[var(--portal-text)] rounded-xl transition-all" title="Quét mã QR chuyển tiền & duyệt">
                             <QrCode size={16} />
                           </button>
                         ) : (
@@ -230,7 +268,7 @@ const AdminTransactions = () => {
             <div className="bg-white p-3 rounded-2xl mb-6 flex justify-center">
               {/* Dùng API VietQR gen mã của sinh viên */}
               <img
-                src={`https://img.vietqr.io/image/${qrModalTx.bankInfo.bankName}-${qrModalTx.bankInfo.accountNumber}-compact.png?amount=${qrModalTx.amount}&addInfo=SlotHub thanh toan rut tien&accountName=${qrModalTx.bankInfo.accountName}`}
+                src={vietQrUrl(qrModalTx)}
                 alt="VietQR Student"
                 className="w-48 h-48 object-cover rounded-xl border border-gray-100"
               />
@@ -253,8 +291,27 @@ const AdminTransactions = () => {
                 <span className="portal-muted font-bold">Số tiền cần chuyển:</span>
                 <span className="text-[#F27124] font-black text-lg">{qrModalTx.amount?.toLocaleString()}đ</span>
               </div>
+              <div className="flex justify-between items-center text-sm">
+                <span className="portal-muted font-bold">Nội dung CK:</span>
+                <span className="font-black tracking-wider">{withdrawCodeOf(qrModalTx._id)}</span>
+              </div>
             </div>
 
+            {/* Quét & chuyển xong là đủ — ngân hàng báo về (webhook) thì lệnh tự duyệt, hộp thoại tự đóng */}
+            <div className="flex items-center gap-2 justify-center text-xs font-bold text-[#F27124] bg-orange-500/10 border border-orange-500/20 rounded-xl px-3 py-2.5 mb-3">
+              <Loader2 size={14} className="animate-spin shrink-0" />
+              <span>Đang chờ ngân hàng xác nhận — chuyển xong sẽ tự duyệt, không cần bấm gì. Giữ nguyên nội dung CK.</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowManual((v) => !v)}
+              className="w-full text-[11px] font-bold portal-muted hover:text-[var(--portal-text)] underline mb-3"
+            >
+              {showManual ? 'Ẩn xác nhận thủ công' : 'Ngân hàng chưa báo về? Xác nhận thủ công'}
+            </button>
+
+            {showManual && (<>
             <div className="space-y-3 mb-4">
               <label className="block text-xs font-bold portal-muted">
                 Mã giao dịch / FT (khuyến nghị)
@@ -293,6 +350,7 @@ const AdminTransactions = () => {
               <Send size={18} />
               {submitting ? 'Đang xử lý...' : `ĐÃ CHUYỂN & GỬI XÁC NHẬN CHO ${qrModalTx.type === 'PAYOUT' ? 'QUẦY' : 'SINH VIÊN'}`}
             </button>
+            </>)}
           </div>
         </div>
       )}

@@ -2,7 +2,8 @@ const Transaction = require('../models/Transaction');
 const User = require('../models/User');
 const Vendor = require('../models/Vendor');
 const { notifyAdmin } = require('../utils/adminNotify');
-const { notifyVendorPayoutConfirmed, notifyVendorPayoutRejected } = require('../utils/vendorNotify');
+const { notifyVendorPayoutRejected } = require('../utils/vendorNotify');
+const { emitWithdrawUpdated, notifyWithdrawSuccess } = require('../utils/withdrawNotify');
 const { logStudentWallet, logAudit, notifyStudent } = require('../utils/persistence');
 const { studentHasBankAccount } = require('../utils/studentBankAccount');
 
@@ -170,7 +171,7 @@ const updateTransactionStatus = async (req, res) => {
         const { status, transferRef, adminNote } = req.body; 
         const transactionId = req.params.id;
 
-        const transaction = await Transaction.findById(transactionId);
+        let transaction = await Transaction.findById(transactionId);
         if (!transaction) return res.status(404).json({ message: 'Không tìm thấy giao dịch!' });
         
         if (transaction.status !== 'PENDING') return res.status(400).json({ message: 'Giao dịch này đã được xử lý!' });
@@ -192,6 +193,22 @@ const updateTransactionStatus = async (req, res) => {
                 });
             }
         }
+
+        if (!['SUCCESS', 'FAILED'].includes(status)) {
+            return res.status(400).json({ message: 'Trạng thái duyệt không hợp lệ!' });
+        }
+
+        // Chốt trạng thái nguyên tử: lệnh rút có thể vừa được webhook ngân hàng tự duyệt
+        // → tránh vừa báo "đã chuyển" vừa hoàn tiền vào ví (hoặc cộng tiền nạp 2 lần)
+        const claim = { status, processedAt: new Date() };
+        if (transferRef?.trim()) claim.transferRef = transferRef.trim();
+        if (adminNote?.trim()) claim.adminNote = adminNote.trim();
+        transaction = await Transaction.findOneAndUpdate(
+            { _id: transaction._id, status: 'PENDING' },
+            { $set: claim },
+            { new: true }
+        );
+        if (!transaction) return res.status(400).json({ message: 'Giao dịch này đã được xử lý!' });
 
         if (status === 'SUCCESS') {
             if (transaction.type === 'DEPOSIT') {
@@ -222,30 +239,10 @@ const updateTransactionStatus = async (req, res) => {
                     });
                 }
             }
-        } 
-        else {
-            return res.status(400).json({ message: 'Trạng thái duyệt không hợp lệ!' });
         }
 
-        transaction.status = status;
-        transaction.processedAt = new Date();
-        if (transferRef?.trim()) transaction.transferRef = transferRef.trim();
-        if (adminNote?.trim()) transaction.adminNote = adminNote.trim();
-        await transaction.save();
-
         if (status === 'SUCCESS') {
-            if (transaction.type === 'PAYOUT') {
-                await notifyVendorPayoutConfirmed(req, transaction, user);
-            } else if (transaction.type === 'WITHDRAW') {
-                const amount = Number(transaction.amount || 0).toLocaleString('vi-VN');
-                const refLine = transaction.transferRef ? ` Mã GD: ${transaction.transferRef}.` : '';
-                await notifyStudent(req, {
-                    userId: user._id,
-                    title: 'Đã chuyển khoản rút tiền',
-                    message: `Admin xác nhận đã chuyển ${amount}đ vào TK của bạn.${refLine} Vui lòng kiểm tra sao kê.`,
-                    type: 'WITHDRAW_CONFIRMED',
-                });
-            }
+            await notifyWithdrawSuccess(req, transaction, user);
         } else if (status === 'FAILED') {
             // Từ chối lệnh rút → báo người rút biết tiền đã hoàn lại ví
             if (transaction.type === 'PAYOUT') {
@@ -260,6 +257,10 @@ const updateTransactionStatus = async (req, res) => {
                     type: 'WITHDRAW_REJECTED',
                 });
             }
+        }
+
+        if (transaction.type === 'WITHDRAW' || transaction.type === 'PAYOUT') {
+            emitWithdrawUpdated(req, transaction, 'admin');
         }
 
         await logAudit({
