@@ -5,7 +5,7 @@ const { notifyStudent } = require('./persistence');
  * Báo admin (realtime) một lệnh rút vừa được xử lý → trang Giao dịch của admin tự làm mới,
  * hộp thoại QR đang mở cho lệnh đó tự đóng.
  */
-const emitWithdrawUpdated = (req, transaction, source = 'admin') => {
+const emitWithdrawUpdated = (req, transaction) => {
     const io = req?.app?.get('socketio');
     if (!io || !transaction) return;
     io.emit('admin_withdraw_updated', {
@@ -14,7 +14,6 @@ const emitWithdrawUpdated = (req, transaction, source = 'admin') => {
         status: transaction.status,
         amount: transaction.amount,
         transferRef: transaction.transferRef || '',
-        source,
     });
 };
 

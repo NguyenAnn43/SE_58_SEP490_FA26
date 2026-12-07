@@ -7,7 +7,7 @@ import { CheckCircle, XCircle, Clock, ArrowLeftRight, QrCode, Building, CreditCa
 const isPayosDeposit = (tx) => tx.type === 'DEPOSIT' && tx.paymentMethod === 'PAYOS';
 /** Lệnh rút có TK ngân hàng → admin duyệt trong hộp thoại QR (chỉ hiện 2 nút: QR + Từ chối) */
 const isBankWithdrawal = (tx) => (tx.type === 'WITHDRAW' || tx.type === 'PAYOUT') && !!tx.bankInfo;
-/** Nội dung CK của lệnh rút — khớp utils/withdrawCode.js phía backend để webhook ngân hàng tự duyệt */
+/** Nội dung CK của lệnh rút (mã riêng từng lệnh) — để đối chiếu sao kê khi cần */
 const withdrawCodeOf = (id) => `SHRUT${String(id || '').slice(-8).toUpperCase()}`;
 
 const vietQrUrl = (tx) => {
@@ -44,8 +44,8 @@ const AdminTransactions = () => {
   const qrModalRef = useRef(null);
   qrModalRef.current = qrModalTx;
 
-  // Realtime: lệnh rút vừa được xử lý (admin khác duyệt / từ chối, hoặc webhook ngân hàng nếu có cấu hình)
-  // → làm mới danh sách; hộp thoại QR đang mở cho đúng lệnh đó tự đóng
+  // Realtime: lệnh rút vừa được admin khác duyệt / từ chối → làm mới danh sách;
+  // hộp thoại QR đang mở cho đúng lệnh đó tự đóng
   useEffect(() => {
     const s = connectUserSocket();
     const onWithdrawUpdated = (payload) => {
@@ -53,13 +53,6 @@ const AdminTransactions = () => {
       const open = qrModalRef.current;
       if (!open || String(open._id) !== String(payload?.transactionId)) return;
       setQrModalTx(null);
-      if (payload.status === 'SUCCESS' && payload.source === 'bank') {
-        const who = open.type === 'PAYOUT' ? 'chủ quầy' : 'sinh viên';
-        appAlert(
-          `Ngân hàng đã xác nhận chuyển ${Number(open.amount || 0).toLocaleString('vi-VN')}đ. Lệnh rút đã tự động duyệt và ${who} đã nhận thông báo.`,
-          { type: 'success', title: '✅ Chuyển khoản thành công' }
-        );
-      }
     };
     s.on('admin_withdraw_updated', onWithdrawUpdated);
     return () => s.off('admin_withdraw_updated', onWithdrawUpdated);
