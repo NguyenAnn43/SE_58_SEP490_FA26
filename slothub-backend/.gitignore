@@ -1,1 +1,3 @@
 node_modules
+# Bản sao lưu do scripts/dropStallReviews.js tạo (chứa dữ liệu người dùng)
+scripts/stall-reviews-backup-*.json
