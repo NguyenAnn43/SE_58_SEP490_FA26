@@ -4,7 +4,7 @@ const isLocalhost = window.location.hostname === 'localhost' || window.location.
 // Mặc định lấy theo REACT_APP_API_URL (bỏ đuôi /api) → chỉ cần đặt 1 biến khi deploy
 const SOCKET_URL = process.env.REACT_APP_SOCKET_URL
   || (process.env.REACT_APP_API_URL && process.env.REACT_APP_API_URL.replace(/\/api\/?$/, ''))
-  || (isLocalhost ? 'http://localhost:5000' : 'https://slothub-toivoa.onrender.com');
+  || (isLocalhost ? 'http://localhost:5000' : 'https://slothub-api.onrender.com');
 
 let socket = null;
 
