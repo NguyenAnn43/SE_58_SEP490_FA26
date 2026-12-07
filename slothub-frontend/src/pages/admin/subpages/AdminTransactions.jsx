@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import api from '../../../api/axios';
 import { appConfirm, appAlert } from '../../../utils/appAlert';
 import { connectUserSocket } from '../../../utils/socket';
-import { CheckCircle, XCircle, Clock, ArrowLeftRight, QrCode, Building, CreditCard, User, Send } from 'lucide-react';
+import { CheckCircle, XCircle, Clock, ArrowLeftRight, QrCode, Building, CreditCard, User } from 'lucide-react';
 
 const isPayosDeposit = (tx) => tx.type === 'DEPOSIT' && tx.paymentMethod === 'PAYOS';
 /** Lệnh rút có TK ngân hàng → admin duyệt trong hộp thoại QR (chỉ hiện 2 nút: QR + Từ chối) */
@@ -38,8 +38,6 @@ const AdminTransactions = () => {
   // State quản lý Modal QR code / xác nhận chuyển khoản
   const [qrModalTx, setQrModalTx] = useState(null);
   const [confirmTx, setConfirmTx] = useState(null);
-  const [transferRef, setTransferRef] = useState('');
-  const [adminNote, setAdminNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const qrModalRef = useRef(null);
   qrModalRef.current = qrModalTx;
@@ -83,14 +81,11 @@ const AdminTransactions = () => {
     try {
       const res = await api.put(`/transactions/${id}/status`, {
         status: actionStatus,
-        transferRef: extra.transferRef,
         adminNote: extra.adminNote,
       });
       appAlert(res.data.message, { type: 'success' });
       setQrModalTx(null);
       setConfirmTx(null);
-      setTransferRef('');
-      setAdminNote('');
       setFetchTrigger((prev) => prev + 1);
     } catch (error) {
       appAlert(error.response?.data?.message || 'Lỗi xử lý!', { type: 'error' });
@@ -99,26 +94,18 @@ const AdminTransactions = () => {
     }
   };
 
-  const openTransferConfirm = (tx) => {
-    setConfirmTx(tx);
-    setTransferRef('');
-    setAdminNote('');
-  };
-
+  // Chuyển khoản xong chỉ cần bấm xác nhận — không phải nhập mã giao dịch / ghi chú
   const handleApproveWithTransfer = () => {
     if (!confirmTx) return;
-    if (!transferRef.trim() && !adminNote.trim()) {
-      return appAlert('Nhập mã giao dịch ngân hàng hoặc ghi chú xác nhận đã chuyển tiền.', { type: 'warning' });
-    }
     handleAction(confirmTx._id, 'SUCCESS', {
-      transferRef: transferRef.trim(),
-      adminNote: adminNote.trim(),
+      skipConfirm: true,
+      adminNote: 'Admin xác nhận đã chuyển khoản',
     });
   };
 
   const handleApproveClick = (tx) => {
     if (tx.type === 'PAYOUT' || tx.type === 'WITHDRAW') {
-      openTransferConfirm(tx);
+      setConfirmTx(tx);
       return;
     }
     handleAction(tx._id, 'SUCCESS');
@@ -211,7 +198,7 @@ const AdminTransactions = () => {
                       <div className="flex justify-center gap-2">
                         {/* RÚT TIỀN: quét QR chuyển khoản rồi duyệt ngay trong hộp thoại QR */}
                         {isBankWithdrawal(tx) ? (
-                          <button onClick={() => { setTransferRef(''); setAdminNote(''); setQrModalTx(tx); }} className="p-2 bg-orange-500/10 text-[#F27124] hover:bg-[#F27124] hover:text-[var(--portal-text)] rounded-xl transition-all" title="Quét mã QR chuyển tiền & duyệt">
+                          <button onClick={() => setQrModalTx(tx)} className="p-2 bg-orange-500/10 text-[#F27124] hover:bg-[#F27124] hover:text-[var(--portal-text)] rounded-xl transition-all" title="Quét mã QR chuyển tiền & duyệt">
                             <QrCode size={16} />
                           </button>
                         ) : (
@@ -293,22 +280,11 @@ const AdminTransactions = () => {
               Quét mã bằng app ngân hàng và chuyển khoản. Chuyển xong, bấm nút bên dưới để hoàn tất.
             </p>
 
-            <label className="block text-xs font-bold portal-muted mb-4">
-              Mã giao dịch / FT (không bắt buộc)
-              <input
-                value={transferRef}
-                onChange={(e) => setTransferRef(e.target.value)}
-                placeholder="VD: FT260627123456"
-                className="mt-1 w-full bg-[var(--portal-input-bg)] border border-[var(--portal-border)] rounded-xl px-3 py-2.5 text-sm"
-              />
-            </label>
-
             <button
               type="button"
               disabled={submitting}
               onClick={() => handleAction(qrModalTx._id, 'SUCCESS', {
                 skipConfirm: true,
-                transferRef: transferRef.trim(),
                 adminNote: `Admin xác nhận đã chuyển khoản qua VietQR (${withdrawCodeOf(qrModalTx._id)})`,
               })}
               className="w-full bg-green-500 hover:bg-green-600 font-black py-3.5 rounded-xl transition-all shadow-lg shadow-green-500/20 active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2"
@@ -336,34 +312,14 @@ const AdminTransactions = () => {
                 {confirmTx.bankInfo.bankName} · {confirmTx.bankInfo.accountNumber}
               </p>
             )}
-            <div className="space-y-3 mb-4">
-              <label className="block text-xs font-bold portal-muted">
-                Mã giao dịch / FT
-                <input
-                  value={transferRef}
-                  onChange={(e) => setTransferRef(e.target.value)}
-                  placeholder="Mã trên sao kê ngân hàng"
-                  className="mt-1 w-full bg-[var(--portal-input-bg)] border border-[var(--portal-border)] rounded-xl px-3 py-2.5 text-sm"
-                />
-              </label>
-              <label className="block text-xs font-bold portal-muted">
-                Ghi chú (tuỳ chọn)
-                <input
-                  value={adminNote}
-                  onChange={(e) => setAdminNote(e.target.value)}
-                  placeholder="Thời gian chuyển, kênh CK..."
-                  className="mt-1 w-full bg-[var(--portal-input-bg)] border border-[var(--portal-border)] rounded-xl px-3 py-2.5 text-sm"
-                />
-              </label>
-            </div>
             <button
               type="button"
               disabled={submitting}
               onClick={handleApproveWithTransfer}
               className="w-full bg-green-500 hover:bg-green-600 font-black py-3.5 rounded-xl disabled:opacity-50 flex items-center justify-center gap-2"
             >
-              <Send size={18} />
-              {submitting ? 'Đang gửi...' : 'GỬI XÁC NHẬN CHUYỂN KHOẢN'}
+              <CheckCircle size={18} />
+              {submitting ? 'Đang xử lý...' : 'TÔI ĐÃ CHUYỂN THÀNH CÔNG'}
             </button>
           </div>
         </div>
