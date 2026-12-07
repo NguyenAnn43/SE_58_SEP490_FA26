@@ -89,12 +89,15 @@ describe('Rút tiền (UC-25)', () => {
     await call(tx.updateTransactionStatus, { user: admin, params: { id: r.body.transaction._id }, body: { status: 'FAILED' } });
     expect((await User.findById(sv._id)).walletBalance).toBe(50000);
   });
-  test('WAL-17 Duyệt rút tiền phải nhập mã giao dịch / ghi chú chuyển khoản', async () => {
+  test('WAL-17 Duyệt rút tiền chỉ cần bấm xác nhận (không bắt nhập mã giao dịch / ghi chú)', async () => {
     const sv = await makeUser('student', { walletBalance: 50000, bankAccount: bank });
     const admin = await makeUser('admin');
     const r = await call(tx.requestTransaction, { user: sv, body: { type: 'WITHDRAW', amount: 30000 } });
     const res = await call(tx.updateTransactionStatus, { user: admin, params: { id: r.body.transaction._id }, body: { status: 'SUCCESS' } });
-    expect(res.statusCode).toBe(400);
+    expect(res.statusCode).toBe(200);
+    expect((await Transaction.findById(r.body.transaction._id)).status).toBe('SUCCESS');
+    expect(await Notification.exists({ recipientId: sv._id, type: 'WITHDRAW_CONFIRMED' })).toBeTruthy();
+    expect((await User.findById(sv._id)).walletBalance).toBe(20000);
   });
   test('WAL-18 Chủ quầy rút doanh thu → giao dịch loại PAYOUT', async () => {
     const { owner } = await makeVendor({}, { walletBalance: 80000, bankAccount: bank });

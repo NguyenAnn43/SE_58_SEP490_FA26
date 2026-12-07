@@ -186,14 +186,6 @@ const updateTransactionStatus = async (req, res) => {
         const user = await User.findById(transaction.userId);
         if (!user) return res.status(404).json({ message: 'Không tìm thấy tài khoản!' });
 
-        if (status === 'SUCCESS' && (transaction.type === 'PAYOUT' || transaction.type === 'WITHDRAW')) {
-            if (!transferRef?.trim() && !adminNote?.trim()) {
-                return res.status(400).json({
-                    message: 'Vui lòng nhập mã giao dịch hoặc ghi chú xác nhận đã chuyển khoản trước khi duyệt.',
-                });
-            }
-        }
-
         if (!['SUCCESS', 'FAILED'].includes(status)) {
             return res.status(400).json({ message: 'Trạng thái duyệt không hợp lệ!' });
         }
