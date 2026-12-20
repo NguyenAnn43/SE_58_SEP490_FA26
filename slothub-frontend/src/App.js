@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useContext } from 'react';
+import React, { useContext } from 'react';
 import { HashRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, AuthContext } from './context/AuthContext';
 import { LocaleProvider } from './context/LocaleContext';
@@ -10,34 +10,24 @@ import './index.css';
 // ================= IMPORT CÁC TRANG (PAGES) =================
 // Dành cho Khách hàng
 import Home from './pages/Home';
+import Orders from './pages/Orders';
+import Checkout from './pages/Checkout'; 
+import Login from './pages/Login';
+import FoodDetail from './pages/FoodDetail'; 
+import PaymentResult from './pages/PaymentResult'; 
+import Profile from './pages/Profile';
+import StudentMessages from './pages/StudentMessages';
+import StudentNotifications from './pages/StudentNotifications';
+import Forum from './pages/Forum';
+import Favorites from './pages/Favorites';
+import MealPlans from './pages/MealPlans';
 import StudentOrderNotifier from './components/StudentOrderNotifier';
-import RequestActivity from './components/RequestActivity';
-import { loadCheckoutPage, loadOrdersPage } from './utils/orderPages';
-import { StudentNotificationsProvider } from './context/StudentNotificationsContext';
+import ChatWidget from './components/ChatWidget';
 
 // Dành cho Admin & Vendor
 import AdminRoute from './components/AdminRoute';
-
-const Orders = lazy(loadOrdersPage);
-const Checkout = lazy(loadCheckoutPage);
-const Login = lazy(() => import('./pages/Login'));
-const FoodDetail = lazy(() => import('./pages/FoodDetail'));
-const PaymentResult = lazy(() => import('./pages/PaymentResult'));
-const Profile = lazy(() => import('./pages/Profile'));
-const StudentMessages = lazy(() => import('./pages/StudentMessages'));
-const StudentNotifications = lazy(() => import('./pages/StudentNotifications'));
-const Forum = lazy(() => import('./pages/Forum'));
-const Favorites = lazy(() => import('./pages/Favorites'));
-const MealPlans = lazy(() => import('./pages/MealPlans'));
-const AdminPage = lazy(() => import('./pages/admin/AdminPage'));
-const VendorPage = lazy(() => import('./pages/vendor/VendorPage'));
-const ChatWidget = lazy(() => import('./components/ChatWidget'));
-
-const PageLoading = () => (
-  <div role="status" aria-label="Đang mở trang…" className="flex h-screen w-full items-center justify-center bg-[#F9FAFB]">
-    <div className="w-12 h-12 border-4 border-[#F27124] border-t-transparent rounded-full animate-spin" />
-  </div>
-);
+import AdminPage from './pages/admin/AdminPage';
+import VendorPage from './pages/vendor/VendorPage'; // 🌟 Đã trỏ đúng vào bộ khung Vendor mới
 
 // ========================================================
 // 🌟 ĐIỀU HƯỚNG TỐI ƯU: Chia luồng ngay từ cửa theo Role
@@ -48,7 +38,11 @@ const InitialRoute = () => {
 
   // Nếu Context đang tải thông tin User, hiện màn hình chờ mượt mà
   if (loading) {
-     return <PageLoading />;
+     return (
+       <div className="flex h-screen w-full items-center justify-center bg-[#F9FAFB]">
+         <div className="w-12 h-12 border-4 border-[#F27124] border-t-transparent rounded-full animate-spin"></div>
+       </div>
+     );
   }
 
   // Chưa đăng nhập → vẫn xem được thực đơn (chế độ khách).
@@ -79,9 +73,9 @@ const ConditionalChatWidget = () => {
   if (user && user.role === 'student') {
     return (
       <>
-        <Suspense fallback={null}><ChatWidget key={user._id || user.id} /></Suspense>
+        <ChatWidget />
         {/* Thông báo đơn hàng (bị từ chối, hoàn tiền, quầy duyệt...) ở mọi trang */}
-        <StudentOrderNotifier key={user._id || user.id} />
+        <StudentOrderNotifier />
       </>
     );
   }
@@ -104,10 +98,8 @@ function App() {
         <LocaleProvider>
         {/* Hộp thông báo dùng chung cho appAlert()/appConfirm() — thiếu provider này thì mọi thông báo bị nuốt mất */}
         <AppAlertProvider>
-        <StudentNotificationsProvider>
         <Router>
           <div className="App font-sans bg-[#F9FAFB] min-h-screen relative">
-            <Suspense fallback={<PageLoading />}>
             <Routes>
               {/* Trang chủ - Chứa bộ lọc điều hướng thông minh */}
               <Route path="/" element={<InitialRoute />} />
@@ -141,15 +133,12 @@ function App() {
               {/* Bắt lỗi 404: Gõ link bậy bạ tự động đá về trang chủ để phân luồng lại */}
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>
-            </Suspense>
             
             {/* Widget AI nằm lơ lửng góc dưới (Đã set điều kiện chỉ hiện cho Khách hàng) */}
             <ConditionalChatWidget />
-            <RequestActivity />
             
           </div>
         </Router>
-        </StudentNotificationsProvider>
         </AppAlertProvider>
         </LocaleProvider>
       </AuthProvider>

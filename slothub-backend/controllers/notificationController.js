@@ -8,16 +8,12 @@ const studentNotiFilter = (userId) => ({
 // 1. [GET] Lấy danh sách thông báo khách hàng
 const getMyNotifications = async (req, res) => {
     try {
-        const filter = studentNotiFilter(req.user.id);
-        const unreadFilter = { ...filter, isRead: false };
-        if (req.query?.summary === '1') {
-            const unreadCount = await Notification.countDocuments(unreadFilter);
-            return res.status(200).json({ unreadCount });
-        }
-        const [notifications, unreadCount] = await Promise.all([
-            Notification.find(filter).sort({ createdAt: -1 }).lean(),
-            Notification.countDocuments(unreadFilter)
-        ]);
+        const notifications = await Notification.find(studentNotiFilter(req.user.id))
+            .sort({ createdAt: -1 });
+        const unreadCount = await Notification.countDocuments({
+            ...studentNotiFilter(req.user.id),
+            isRead: false
+        });
         res.status(200).json({ notifications, unreadCount });
     } catch (error) {
         res.status(500).json({ message: 'Lỗi lấy danh sách thông báo', error: error.message });
