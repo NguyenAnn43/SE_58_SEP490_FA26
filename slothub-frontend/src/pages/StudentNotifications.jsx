@@ -1,13 +1,13 @@
-import React, { useCallback, useContext, useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Bell, CheckCircle2, Loader2, ShoppingBag, XCircle, Wallet, Package, Info, ChefHat,
 } from 'lucide-react';
 import api from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
+import { useStudentNotifications } from '../context/StudentNotificationsContext';
 import { useLocale } from '../context/LocaleContext';
 import LanguageToggle from '../components/LanguageToggle';
-import { connectUserSocket } from '../utils/socket';
 
 /** Biểu tượng + màu theo loại thông báo của sinh viên */
 const TYPE_STYLE = {
@@ -35,7 +35,7 @@ const targetOf = (noti) => {
 /**
  * UC-08 – View Notifications (Student)
  * Danh sách thông báo của sinh viên: đơn được duyệt / sẵn sàng / đã nhận, bị từ chối, hoàn tiền, gói ăn...
- * Cập nhật realtime qua socket "student_notification" và tự làm mới mỗi 30 giây.
+ * Dùng chung danh sách với chuông thông báo và popup đơn hàng.
  */
 const StudentNotifications = () => {
   const navigate = useNavigate();
@@ -44,67 +44,33 @@ const StudentNotifications = () => {
   const userId = user?._id || user?.id;
   const role = user?.role;
 
-  const [notifications, setNotifications] = useState([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const fetchNotifications = useCallback(async () => {
-    try {
-      const res = await api.get('/notifications/me');
-      setNotifications(res.data?.notifications || []);
-      setUnreadCount(res.data?.unreadCount || 0);
-      setError('');
-    } catch (err) {
-      setError(err.response?.data?.message || t('notifications.loadError'));
-    } finally {
-      setLoading(false);
-    }
-  }, [t]);
+  const { data, error: loadError, refresh } = useStudentNotifications(true, true);
+  const [actionError, setActionError] = useState(null);
+  const notifications = data?.notifications || [];
+  const unreadCount = data?.unreadCount || 0;
+  const loading = !data && !loadError;
+  const error = actionError || loadError;
 
   useEffect(() => {
     if (!userId) {
       navigate('/login');
-      return undefined;
-    }
-    if (role !== 'student') {
+    } else if (role !== 'student') {
       navigate('/');
-      return undefined;
     }
-    fetchNotifications();
-    const timer = setInterval(fetchNotifications, 30000);
-    const s = connectUserSocket(userId);
-    const onNew = () => fetchNotifications();
-    s.on('student_notification', onNew);
-    return () => {
-      clearInterval(timer);
-      s.off('student_notification', onNew);
-    };
-  }, [userId, role, navigate, fetchNotifications]);
+  }, [userId, role, navigate]);
 
-  const markOne = async (noti) => {
-    if (noti.isRead) return;
-    setNotifications((list) => list.map((n) => (n._id === noti._id ? { ...n, isRead: true } : n)));
-    setUnreadCount((c) => Math.max(0, c - 1));
+  const markRead = async (url) => {
     try {
-      await api.put(`/notifications/${noti._id}/read`);
-    } catch {
-      fetchNotifications();
-    }
-  };
-
-  const markAll = async () => {
-    try {
-      await api.put('/notifications/read-all');
-      setNotifications((list) => list.map((n) => ({ ...n, isRead: true })));
-      setUnreadCount(0);
+      await api.put(url);
+      setActionError(null);
+      refresh();
     } catch (err) {
-      setError(err.response?.data?.message || t('notifications.loadError'));
+      setActionError(err);
     }
   };
 
   const handleClick = async (noti) => {
-    await markOne(noti);
+    if (!noti.isRead) await markRead(`/notifications/${noti._id}/read`);
     const to = targetOf(noti);
     if (to) navigate(to);
   };
@@ -153,7 +119,7 @@ const StudentNotifications = () => {
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={markAll}
+              onClick={() => markRead('/notifications/read-all')}
               className="text-xs font-black text-[#F27124] bg-white border border-orange-100 hover:bg-orange-50 px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-sm"
             >
               <CheckCircle2 size={14} /> {t('notifications.markAll')}
@@ -162,7 +128,9 @@ const StudentNotifications = () => {
         )}
 
         {error && (
-          <p className="text-sm font-bold text-red-600 bg-red-50 border border-red-100 rounded-2xl px-4 py-3">{error}</p>
+          <p className="text-sm font-bold text-red-600 bg-red-50 border border-red-100 rounded-2xl px-4 py-3">
+            {error.response?.data?.message || t('notifications.loadError')}
+          </p>
         )}
 
         {loading ? (

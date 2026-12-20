@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useContext, useCallback } from 'react';
-import api from '../../api/axios';
+import api, { getShared } from '../../api/axios';
 import { AuthContext } from '../../context/AuthContext';
 import { connectUserSocket, joinConversation } from '../../utils/socket';
 import { appConfirm } from '../../utils/appAlert';
@@ -45,7 +45,7 @@ const SupportBadge = ({ status }) => {
  * @param {'light'|'dark'} theme
  * @param {boolean} compact — giao diện nhỏ gọn (khách hàng), không chiếm full màn hình
  */
-const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversationId = null, compact = false }) => {
+const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversationId = null, compact = false, onUnreadChange }) => {
   const { user } = useContext(AuthContext);
   const [conversations, setConversations] = useState([]);
   const [activeId, setActiveId] = useState(null);
@@ -64,6 +64,11 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
   const bottomRef = useRef(null);
   const activeIdRef = useRef(activeId);
   const userIdRef = useRef(null);
+  const userId = user?._id || user?.id;
+
+  useEffect(() => {
+    if (!loading) onUnreadChange?.(totalUnread);
+  }, [loading, onUnreadChange, totalUnread]);
 
   activeIdRef.current = activeId;
   userIdRef.current = user?._id || user?.id || null;
@@ -75,9 +80,9 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
   const hoverRow = isDark ? 'hover:bg-[var(--portal-surface)]/60' : 'hover:bg-orange-50';
   const activeRow = isDark ? 'bg-[#F27124]/15 border-[#F27124]/40' : 'bg-orange-50 border-orange-200';
 
-  const loadConversations = useCallback(async () => {
+  const loadConversations = useCallback(async (reusePending = false) => {
     try {
-      const res = await api.get('/messages/conversations');
+      const res = await (reusePending ? getShared('/messages/conversations') : api.get('/messages/conversations'));
       setConversations(res.data.conversations || []);
       setTotalUnread(res.data.totalUnread || 0);
     } catch (e) {
@@ -114,16 +119,24 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
   }, [initialConversationId]);
 
   useEffect(() => {
-    loadConversations();
+    loadConversations(true);
   }, [loadConversations]);
 
   useEffect(() => {
-    const uid = user?._id || user?.id;
-    if (!uid) return;
+    if (!userId) return;
 
-    const s = connectUserSocket(uid);
+    const s = connectUserSocket(userId);
 
-    const onUpdate = () => loadConversations();
+    let refreshTimer;
+    let active = true;
+    let pendingReads = 0;
+    const onUpdate = () => {
+      if (!active) return;
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        if (!pendingReads) loadConversations();
+      }, 150);
+    };
 
     const onNewMsg = (payload) => {
       const convId = String(payload?.conversationId || '');
@@ -142,18 +155,27 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
           if (msgId && prev.some((m) => String(m._id) === msgId)) return prev;
           return [...prev, msg];
         });
-        api.put(`/messages/conversations/${convId}/read`).catch(() => {});
         // Tin hệ thống = trạng thái hỗ trợ vừa đổi (mời / tham gia / kết thúc) → tải lại để cập nhật nút
-        if (msg.messageType === 'SYSTEM') loadMessagesRef.current?.(convId);
+        if (msg.messageType === 'SYSTEM') {
+          loadMessagesRef.current?.(convId);
+          return;
+        }
+        pendingReads += 1;
+        api.put(`/messages/conversations/${convId}/read`)
+          .catch(() => {})
+          .finally(() => {
+            pendingReads -= 1;
+            onUpdate();
+          });
       } else {
-        loadConversations();
+        onUpdate();
       }
     };
 
     // Kết nối lại (Render ngủ dậy / deploy lại / mạng chập chờn) → tải lại để bù tin nhắn bị lỡ
     const onReconnect = () => {
-      loadConversations();
       if (activeIdRef.current) loadMessagesRef.current?.(activeIdRef.current);
+      else onUpdate();
     };
 
     s.on('conversation_updated', onUpdate);
@@ -161,11 +183,13 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
     s.io.on('reconnect', onReconnect);
 
     return () => {
+      active = false;
+      clearTimeout(refreshTimer);
       s.off('conversation_updated', onUpdate);
       s.off('new_message', onNewMsg);
       s.io.off('reconnect', onReconnect);
     };
-  }, [user, loadConversations]);
+  }, [userId, loadConversations]);
 
   const loadMessagesRef = useRef(loadMessages);
   loadMessagesRef.current = loadMessages;

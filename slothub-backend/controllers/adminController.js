@@ -31,55 +31,26 @@ const getDashboardStats = async (req, res) => {
       return res.status(403).json({ message: "Truy cập bị từ chối!" });
     }
 
-    const successfulDeposits = await Transaction.aggregate([
-      { $match: { type: "DEPOSIT", status: "SUCCESS" } },
-      { $group: { _id: null, totalAmount: { $sum: "$amount" } } },
-    ]);
-    const totalDeposits =
-      successfulDeposits.length > 0 ? successfulDeposits[0].totalAmount : 0;
-
-    const orderPayments = await Transaction.aggregate([
-      { $match: { type: "PAYMENT", status: "SUCCESS" } },
-      { $group: { _id: null, totalAmount: { $sum: "$amount" } } },
-    ]);
-    const totalOrderVolume =
-      orderPayments.length > 0 ? orderPayments[0].totalAmount : 0;
-
-    const platformFees = await Transaction.aggregate([
-      { $match: { type: "PLATFORM_FEE", status: "SUCCESS" } },
-      { $group: { _id: null, totalAmount: { $sum: "$amount" } } },
-    ]);
-    const totalPlatformFee =
-      platformFees.length > 0 ? platformFees[0].totalAmount : 0;
-
-    // Ví admin đang đăng nhập (phí sàn 5% tích lũy, trừ khi đã rút nếu có)
-    const adminFresh = await User.findById(req.user._id).select(
-      "walletBalance",
-    );
-    const adminWalletBalance =
-      adminFresh?.walletBalance ?? req.user.walletBalance ?? 0;
-
-    const pendingDeposits = await Transaction.countDocuments({
-      type: "DEPOSIT",
-      status: "PENDING",
-    });
-
-    const studentCount = await User.countDocuments({ role: "student" });
-    const vendorCount = await User.countDocuments({
-      role: { $in: ["vendor", "vendor_owner"] },
-    });
-
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
-    const todayTxCount = await Transaction.countDocuments({
-      createdAt: { $gte: startOfToday },
-    });
+    const [rows, adminFresh, pendingDeposits, studentCount, vendorCount, todayTxCount] = await Promise.all([
+      Transaction.aggregate([
+        { $match: { type: { $in: ["DEPOSIT", "PAYMENT", "PLATFORM_FEE"] }, status: "SUCCESS" } },
+        { $group: { _id: "$type", totalAmount: { $sum: "$amount" } } },
+      ]),
+      User.findById(req.user._id).select("walletBalance"),
+      Transaction.countDocuments({ type: "DEPOSIT", status: "PENDING" }),
+      User.countDocuments({ role: "student" }),
+      User.countDocuments({ role: { $in: ["vendor", "vendor_owner"] } }),
+      Transaction.countDocuments({ createdAt: { $gte: startOfToday } }),
+    ]);
+    const totals = new Map(rows.map(({ _id, totalAmount }) => [_id, totalAmount]));
 
     res.status(200).json({
-      adminWalletBalance,
-      totalPlatformFee,
-      totalOrderVolume,
-      totalDeposits,
+      adminWalletBalance: adminFresh?.walletBalance ?? req.user.walletBalance ?? 0,
+      totalPlatformFee: totals.get("PLATFORM_FEE") ?? 0,
+      totalOrderVolume: totals.get("PAYMENT") ?? 0,
+      totalDeposits: totals.get("DEPOSIT") ?? 0,
       pendingDeposits,
       studentCount,
       vendorCount,
@@ -497,14 +468,12 @@ const getAdminNotifications = async (req, res) => {
     const adminFilter = {
       $or: [{ audience: "admin" }, { audience: { $exists: false } }],
     };
-    const notifications = await Notification.find(adminFilter)
-      .sort({ createdAt: -1 })
-      .limit(50);
-    const unreadCount = await Notification.countDocuments({
-      ...adminFilter,
-      isRead: false,
-    });
-
+    const unread = Notification.countDocuments({ ...adminFilter, isRead: false });
+    if (req.query?.summary === 'unread') return res.json({ unreadCount: await unread });
+    const [notifications, unreadCount] = await Promise.all([
+      Notification.find(adminFilter).sort({ createdAt: -1 }).limit(50),
+      unread,
+    ]);
     res.status(200).json({ notifications, unreadCount });
   } catch (error) {
     res

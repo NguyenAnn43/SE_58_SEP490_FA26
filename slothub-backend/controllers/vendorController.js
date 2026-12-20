@@ -602,16 +602,15 @@ const getVendorNotifications = async (req, res) => {
         const ownerId = req.user._id || req.user.id;
         const filter = { audience: 'vendor', recipientId: ownerId };
 
-        const notifications = await Notification.find(filter)
-            .sort({ createdAt: -1 })
-            .limit(50);
-        const unreadCount = await Notification.countDocuments({ ...filter, isRead: false });
-        const payoutUnreadCount = await Notification.countDocuments({
-            ...filter,
-            isRead: false,
-            type: 'PAYOUT_CONFIRMED',
-        });
+        const summaryOnly = req.query?.summary === 'unread';
+        const unreadFilter = { ...filter, isRead: false };
+        const [unreadCount, payoutUnreadCount, notifications] = await Promise.all([
+            Notification.countDocuments(unreadFilter),
+            Notification.countDocuments({ ...unreadFilter, type: 'PAYOUT_CONFIRMED' }),
+            summaryOnly ? null : Notification.find(filter).sort({ createdAt: -1 }).limit(50),
+        ]);
 
+        if (summaryOnly) return res.json({ unreadCount, payoutUnreadCount });
         res.status(200).json({ notifications, unreadCount, payoutUnreadCount });
     } catch (error) {
         res.status(500).json({ message: 'Lỗi lấy thông báo', error: error.message });
