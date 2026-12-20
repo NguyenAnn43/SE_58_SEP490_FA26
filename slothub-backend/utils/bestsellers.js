@@ -18,7 +18,6 @@ const CACHE_MS = 60 * 1000;
 const MAX_RANK = 10;
 
 let cache = { at: 0, data: null };
-let pendingRanking;
 
 const aggregateSold = (from) => Order.aggregate([
     { $match: { paymentStatus: 'Paid', status: { $in: VALID_STATUSES }, createdAt: { $gte: from } } },
@@ -38,7 +37,9 @@ const aggregateSold = (from) => Order.aggregate([
 /**
  * @returns {Promise<{ period: 'today'|'week'|'month'|null, ranking: Array<{ menuItemId: string, sold: number, orderCount: number, rank: number }> }>}
  */
-const computeRanking = async () => {
+const getBestsellerRanking = async () => {
+    if (cache.data && Date.now() - cache.at < CACHE_MS) return cache.data;
+
     const today = startOfVnDay(new Date());
     const periods = [
         ['today', today],
@@ -52,34 +53,19 @@ const computeRanking = async () => {
         if (rows.length) { period = name; break; }
     }
 
-    return {
+    const data = {
         period,
         ranking: rows
             .filter((r) => r._id)
             .slice(0, MAX_RANK)
             .map((r, i) => ({ menuItemId: String(r._id), sold: r.sold, orderCount: r.orderCount, rank: i + 1 })),
     };
-};
-
-const getBestsellerRanking = async () => {
-    if (cache.data && Date.now() - cache.at < CACHE_MS) return cache.data;
-    if (pendingRanking) return pendingRanking;
-    const request = computeRanking();
-    pendingRanking = request;
-    try {
-        const data = await request;
-        if (pendingRanking === request) cache = { at: Date.now(), data };
-        return data;
-    } finally {
-        if (pendingRanking === request) pendingRanking = null;
-    }
+    cache = { at: Date.now(), data };
+    return data;
 };
 
 /** Xoá cache (dùng khi test) */
-const clearBestsellerCache = () => {
-    cache = { at: 0, data: null };
-    pendingRanking = null;
-};
+const clearBestsellerCache = () => { cache = { at: 0, data: null }; };
 
 module.exports = { getBestsellerRanking, clearBestsellerCache, MAX_RANK };
 

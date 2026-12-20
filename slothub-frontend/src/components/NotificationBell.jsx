@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bell } from 'lucide-react';
+import api from '../api/axios';
+import { AuthContext } from '../context/AuthContext';
 import { useLocale } from '../context/LocaleContext';
-import { useStudentNotifications } from '../context/StudentNotificationsContext';
+import { connectUserSocket } from '../utils/socket';
 
 /**
  * UC-08: chuông thông báo trên header của sinh viên.
@@ -10,9 +12,33 @@ import { useStudentNotifications } from '../context/StudentNotificationsContext'
  */
 const NotificationBell = () => {
   const navigate = useNavigate();
+  const { user } = useContext(AuthContext);
   const { t } = useLocale();
-  const { data } = useStudentNotifications(true);
-  const unread = data?.unreadCount || 0;
+  const userId = user?._id || user?.id;
+  const isStudent = user?.role === 'student';
+  const [unread, setUnread] = useState(0);
+
+  useEffect(() => {
+    if (!userId || !isStudent) return undefined;
+    let alive = true;
+    const load = () => api.get('/notifications/me')
+      .then((res) => { if (alive) setUnread(res.data?.unreadCount || 0); })
+      .catch(() => {});
+
+    load();
+    const timer = setInterval(load, 30000);
+    const s = connectUserSocket(userId);
+    // Popup toàn app (StudentOrderNotifier) có thể đánh dấu đã đọc ngay → tải lại số thật sau 1 giây
+    const onNew = () => setTimeout(load, 1000);
+    s.on('student_notification', onNew);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      s.off('student_notification', onNew);
+    };
+  }, [userId, isStudent]);
+
+  if (!userId || !isStudent) return null;
 
   return (
     <button

@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import api, { getShared } from '../../../api/axios';
-import { startVisiblePolling } from '../../../utils/visiblePolling';
+import api from '../../../api/axios';
 import { Bell, ShoppingBag, CheckCircle2, Loader2, Info, Star, Wallet, Package } from 'lucide-react';
 
 const timeAgo = (dateStr) => {
@@ -18,9 +17,9 @@ const VendorNotifications = ({ onGoOrders, onGoMenu, onGoWallet, onGoMealPlans }
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  const fetchNotifications = async (reusePending = false) => {
+  const fetchNotifications = async () => {
     try {
-      const res = await (reusePending ? getShared('/vendor/notifications') : api.get('/vendor/notifications'));
+      const res = await api.get('/vendor/notifications');
       setNotifications(res.data.notifications || []);
       setUnreadCount(res.data.unreadCount || 0);
     } catch (error) {
@@ -31,7 +30,9 @@ const VendorNotifications = ({ onGoOrders, onGoMenu, onGoWallet, onGoMealPlans }
   };
 
   useEffect(() => {
-    return startVisiblePolling(() => fetchNotifications(true));
+    fetchNotifications();
+    const t = setInterval(fetchNotifications, 30000);
+    return () => clearInterval(t);
   }, []);
 
   const handleMarkAsRead = async (id) => {
