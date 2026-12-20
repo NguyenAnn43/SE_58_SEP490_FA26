@@ -1,7 +1,7 @@
 import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, CalendarDays, Loader2, Package, Store, X, Clock, CheckCircle2, RotateCcw, Ban, Wallet, Info } from 'lucide-react';
-import api, { getShared } from '../api/axios';
+import api from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import { appAlert, appConfirm } from '../utils/appAlert';
 
@@ -415,8 +415,6 @@ const SubscriptionCard = ({ sub, onPostpone, onSchedule, onCancel, navigate }) =
 const MealPlans = () => {
   const navigate = useNavigate();
   const { user, balance, fetchBalance } = useContext(AuthContext);
-  const userId = user?._id || user?.id;
-  const role = user?.role;
   const [plans, setPlans] = useState([]);
   const [rules, setRules] = useState(null);
   const [subs, setSubs] = useState([]);
@@ -428,8 +426,8 @@ const MealPlans = () => {
   const load = useCallback(async () => {
     try {
       const [p, mine] = await Promise.all([
-        getShared('/meal-plans'),
-        getShared('/meal-plans/subscriptions/mine'),
+        api.get('/meal-plans'),
+        api.get('/meal-plans/subscriptions/mine'),
       ]);
       setPlans(p.data.plans || []);
       setRules(p.data.rules);
@@ -442,11 +440,11 @@ const MealPlans = () => {
   }, []);
 
   useEffect(() => {
-    if (!userId) { navigate('/login'); return; }
-    if (role !== 'student') { navigate('/'); return; }
+    if (!user) { navigate('/login'); return; }
+    if (user.role !== 'student') { navigate('/'); return; }
     load();
-    fetchBalance?.(true);
-  }, [userId, role, navigate, load, fetchBalance]);
+    fetchBalance?.();
+  }, [user, navigate, load, fetchBalance]);
 
   const refresh = () => { load(); fetchBalance?.(); };
 

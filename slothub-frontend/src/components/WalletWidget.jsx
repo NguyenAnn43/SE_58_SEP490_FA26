@@ -38,6 +38,7 @@ const WalletWidget = ({ isOpen, onClose }) => {
     const onNoti = (noti) => {
       if (!['WITHDRAW_CONFIRMED', 'WITHDRAW_REJECTED', 'REFUND_SUCCESS'].includes(noti?.type)) return;
       fetchTransactions();
+      fetchBalance?.();
     };
     s.on('student_notification', onNoti);
     return () => s.off('student_notification', onNoti);

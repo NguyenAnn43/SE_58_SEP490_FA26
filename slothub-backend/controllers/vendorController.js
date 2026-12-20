@@ -108,10 +108,8 @@ const getMyStore = async (req, res) => {
         if (!isVendorRole(req.user.role)) {
             return res.status(403).json({ message: 'Chỉ chủ quầy mới truy cập được!' });
         }
-        const [vendor, owner] = await Promise.all([
-            Vendor.findOne({ owner: req.user.id }),
-            User.findById(req.user.id).select('name email phone walletBalance bankAccount role'),
-        ]);
+        const vendor = await Vendor.findOne({ owner: req.user.id });
+        const owner = await User.findById(req.user.id).select('name email phone walletBalance bankAccount role');
         const status = vendor ? getVendorStatus(vendor) : null;
         res.status(200).json({
             vendor: vendor
@@ -432,8 +430,6 @@ const updateVendor = async (req, res) => {
 // PHẦN 2: QUẢN LÝ THỰC ĐƠN (MENU CỦA QUÁN)
 // ========================================================
 
-const vendorMenuItem = (item, now) => ({ ...item.toObject(), ...discountInfo(item, now) });
-
 const getMyMenu = async (req, res) => {
     try {
         const vendor = await Vendor.findOne({ owner: req.user.id });
@@ -443,7 +439,7 @@ const getMyMenu = async (req, res) => {
         const menu = await MenuItem.find({ vendor: vendor._id }).sort({ createdAt: -1 });
         // Giữ nguyên `price` (giá gốc để sửa), thêm giá đang bán + trạng thái giảm giá
         const now = new Date();
-        res.status(200).json(menu.map((m) => vendorMenuItem(m, now)));
+        res.status(200).json(menu.map((m) => ({ ...m.toObject(), ...discountInfo(m, now) })));
     } catch (error) {
         res.status(500).json({ message: 'Lỗi khi lấy thực đơn', error: error.message });
     }
@@ -510,7 +506,7 @@ const addMenuItem = async (req, res) => {
         });
 
         await newItem.save();
-        res.status(201).json({ message: 'Thêm món mới thành công!', item: vendorMenuItem(newItem) });
+        res.status(201).json({ message: 'Thêm món mới thành công!', item: newItem });
     } catch (error) {
         if (error.name === 'ValidationError' || error.name === 'CastError') {
             const first = error.errors ? Object.values(error.errors)[0] : null;
@@ -567,8 +563,7 @@ const updateMenuItem = async (req, res) => {
             updateQuery,
             { returnDocument: 'after', runValidators: true }
         );
-        if (!updatedItem) return res.status(404).json({ message: 'Không tìm thấy món ăn!' });
-        res.status(200).json({ message: 'Cập nhật món thành công!', item: vendorMenuItem(updatedItem) });
+        res.status(200).json({ message: 'Cập nhật món thành công!', item: updatedItem });
     } catch (error) {
         if (error.name === 'ValidationError' || error.name === 'CastError') {
             const first = error.errors ? Object.values(error.errors)[0] : null;
@@ -607,15 +602,16 @@ const getVendorNotifications = async (req, res) => {
         const ownerId = req.user._id || req.user.id;
         const filter = { audience: 'vendor', recipientId: ownerId };
 
-        const summaryOnly = req.query?.summary === 'unread';
-        const unreadFilter = { ...filter, isRead: false };
-        const [unreadCount, payoutUnreadCount, notifications] = await Promise.all([
-            Notification.countDocuments(unreadFilter),
-            Notification.countDocuments({ ...unreadFilter, type: 'PAYOUT_CONFIRMED' }),
-            summaryOnly ? null : Notification.find(filter).sort({ createdAt: -1 }).limit(50),
-        ]);
+        const notifications = await Notification.find(filter)
+            .sort({ createdAt: -1 })
+            .limit(50);
+        const unreadCount = await Notification.countDocuments({ ...filter, isRead: false });
+        const payoutUnreadCount = await Notification.countDocuments({
+            ...filter,
+            isRead: false,
+            type: 'PAYOUT_CONFIRMED',
+        });
 
-        if (summaryOnly) return res.json({ unreadCount, payoutUnreadCount });
         res.status(200).json({ notifications, unreadCount, payoutUnreadCount });
     } catch (error) {
         res.status(500).json({ message: 'Lỗi lấy thông báo', error: error.message });

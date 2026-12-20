@@ -80,7 +80,6 @@ describe('Đặt đơn & thanh toán bằng ví (UC-19)', () => {
     expect(res.statusCode).toBe(201);
     expect(res.body.order.paymentStatus).toBe('Paid');
     expect(res.body.order.approvalStatus).toBe('PENDING');
-    expect(res.body.walletBalance).toBe(200000 - 60000);
     expect((await User.findById(sv._id)).walletBalance).toBe(200000 - 60000);
   });
   test('PAY-09 Tiền chia: chủ quầy nhận 95%, nền tảng (admin) nhận 5%', async () => {

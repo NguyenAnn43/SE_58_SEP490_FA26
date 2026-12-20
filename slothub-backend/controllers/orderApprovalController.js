@@ -149,18 +149,6 @@ const getVendorOrderDetail = async (req, res) => {
     }
 };
 
-const VENDOR_UPDATE_FIELDS = [
-    '_id', 'status', 'approvalStatus', 'paymentStatus', 'rejectReason', 'rejectedAt',
-    'refundStatus', 'refundAmount', 'refundError', 'updatedAt',
-];
-
-const loadRefundResponseOrder = (req, orderId) => {
-    const query = Order.findById(orderId);
-    return req.body?.responseView === 'status'
-        ? query.select(VENDOR_UPDATE_FIELDS.join(' ')).lean()
-        : query.populate(ORDER_POPULATE);
-};
-
 // [PUT] /orders/:id/approve
 const approveOrder = async (req, res) => {
     try {
@@ -184,23 +172,21 @@ const approveOrder = async (req, res) => {
             });
         }
 
-        await Promise.all([
-            logOrderStatus({
-                orderId: order._id, fromStatus: 'Pending', toStatus: 'Processing',
-                changedBy: req.user.id, changedByRole: req.user.role, note: 'Chủ quầy duyệt đơn',
-            }),
-            logAudit({
-                actor: req.user.id, actorRole: req.user.role, action: 'ORDER_APPROVED',
-                entityType: 'Order', entityId: order._id,
-            }),
-            notifyStudent(req, {
-                userId: order.user,
-                title: 'Quầy đã nhận đơn',
-                message: `${vendor.name} đã xác nhận đơn ${shortCode(order._id)} và đang chuẩn bị món.`,
-                type: 'ORDER_APPROVED',
-                orderId: order._id,
-            }),
-        ]);
+        await logOrderStatus({
+            orderId: order._id, fromStatus: 'Pending', toStatus: 'Processing',
+            changedBy: req.user.id, changedByRole: req.user.role, note: 'Chủ quầy duyệt đơn',
+        });
+        await logAudit({
+            actor: req.user.id, actorRole: req.user.role, action: 'ORDER_APPROVED',
+            entityType: 'Order', entityId: order._id,
+        });
+        await notifyStudent(req, {
+            userId: order.user,
+            title: 'Quầy đã nhận đơn',
+            message: `${vendor.name} đã xác nhận đơn ${shortCode(order._id)} và đang chuẩn bị món.`,
+            type: 'ORDER_APPROVED',
+            orderId: order._id,
+        });
 
         // Quầy đã nhận làm → giờ mới gửi email mã QR + OTP nhận món cho sinh viên (không chặn response)
         // Kèm luôn các đơn KHÁC đã duyệt của sinh viên tại quầy này cùng khung giờ → 1 email có đủ mọi mã QR/OTP.
@@ -224,10 +210,8 @@ const approveOrder = async (req, res) => {
             })
             .catch((err) => console.log('❌ Lỗi gửi email mã nhận món:', err.message));
 
-        const responseOrder = req.body?.responseView === 'status'
-            ? Object.fromEntries(VENDOR_UPDATE_FIELDS.map((field) => [field, order[field]]))
-            : await Order.findById(order._id).populate(ORDER_POPULATE);
-        res.status(200).json({ message: 'Đã duyệt đơn — chuyển sang Đang làm.', order: responseOrder });
+        const populated = await Order.findById(order._id).populate(ORDER_POPULATE);
+        res.status(200).json({ message: 'Đã duyệt đơn — chuyển sang Đang làm.', order: populated });
     } catch (error) {
         res.status(500).json({ message: 'Lỗi duyệt đơn', error: error.message });
     }
@@ -289,13 +273,13 @@ const rejectOrder = async (req, res) => {
         });
 
         const refund = await processOrderRefund(order._id, { req, reason });
-        const responseOrder = await loadRefundResponseOrder(req, order._id);
+        const populated = await Order.findById(order._id).populate(ORDER_POPULATE);
         res.status(200).json({
             message: refund.success
                 ? `Đã từ chối đơn và hoàn ${vnd(refund.refundAmount)} vào ví sinh viên.`
                 : `Đã từ chối đơn. Hoàn tiền chưa thành công (${refund.error || 'đang xử lý'}) — có thể thử lại.`,
             refund,
-            order: responseOrder,
+            order: populated,
         });
     } catch (error) {
         res.status(500).json({ message: 'Lỗi từ chối đơn', error: error.message });
@@ -317,7 +301,7 @@ const retryOrderRefund = async (req, res) => {
             return res.status(409).json({ message: `Không thể thử lại — trạng thái hoàn tiền: ${order.refundStatus}.` });
         }
         const refund = await processOrderRefund(order._id, { req, reason: order.rejectReason });
-        const updated = await loadRefundResponseOrder(req, order._id);
+        const updated = await Order.findById(order._id).populate(ORDER_POPULATE);
         res.status(200).json({
             message: refund.success ? 'Hoàn tiền thành công.' : `Hoàn tiền vẫn lỗi: ${refund.error || 'đang xử lý'}`,
             refund,

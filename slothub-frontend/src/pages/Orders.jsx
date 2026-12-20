@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useContext, useRef } from 'react';
+import React, { useState, useEffect, useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api, { getShared } from '../api/axios';
+import api from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import { QRCodeSVG } from 'qrcode.react'; 
 import { 
@@ -20,8 +20,7 @@ import {
 
 const Orders = () => {
   const navigate = useNavigate();
-  const { user, fetchBalance, setBalance } = useContext(AuthContext);
-  const userId = user?._id || user?.id;
+  const { user, fetchBalance } = useContext(AuthContext);
   const { t } = useLocale();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -47,9 +46,6 @@ const Orders = () => {
   const [cancelPreview, setCancelPreview] = useState(null);
   const [cancelLoading, setCancelLoading] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  const previewRequest = useRef(null);
-  const cancelViewVersion = useRef(0);
-  const ordersVersion = useRef(0);
 
   useEffect(() => {
     if (!selectedOrderQR) return undefined;
@@ -58,41 +54,37 @@ const Orders = () => {
   }, [selectedOrderQR]);
 
   useEffect(() => {
-    if (!userId) {
+    if (!user) {
       navigate('/login');
-      return undefined;
+      return;
     }
-    let active = true;
     const fetchOrders = async () => {
       try {
-        const res = await getShared('/orders/my-orders');
-        if (active) setOrders(res.data);
+        const res = await api.get('/orders/my-orders');
+        setOrders(res.data);
       } catch (error) {
         console.error("Lỗi lấy đơn hàng:", error);
       } finally {
-        if (active) setLoading(false);
+        setLoading(false);
       }
     };
     fetchOrders();
-    return () => { active = false; };
-  }, [userId, navigate]);
+  }, [user, navigate]);
+
+  const refreshOrders = async () => {
+    const res = await api.get('/orders/my-orders');
+    setOrders(res.data);
+  };
 
   // Realtime: quầy chuyển đơn "Sẵn sàng" / quét QR-OTP xác nhận đã nhận món
   useEffect(() => {
+    const userId = user?._id || user?.id;
     if (!userId) return undefined;
     const s = connectUserSocket(userId);
-    let active = true;
-    let refreshTimer;
 
     const onStudentNotification = (noti) => {
       if (!noti?.orderId) return;
-      clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => {
-        const version = ordersVersion.current;
-        api.get('/orders/my-orders')
-          .then((res) => { if (active && version === ordersVersion.current) setOrders(res.data); })
-          .catch(() => {});
-      }, 200);
+      api.get('/orders/my-orders').then((res) => setOrders(res.data)).catch(() => {});
 
       // Popup thông báo do StudentOrderNotifier (toàn app) hiển thị — ở đây chỉ cập nhật danh sách
       // và đóng popup mã nhận món của đơn vừa được nhận / bị từ chối
@@ -103,73 +95,36 @@ const Orders = () => {
 
     s.on('student_notification', onStudentNotification);
     return () => {
-      active = false;
-      clearTimeout(refreshTimer);
       s.off('student_notification', onStudentNotification);
     };
-  }, [userId]);
+  }, [user, fetchBalance]);
 
-  const fetchCancelPreview = (orderId, fresh = false) => {
-    const previous = previewRequest.current;
-    if (!fresh && previous && previous.userId === userId && previous.orderId === orderId && previous.expiresAt > Date.now()) return previous.promise;
-    const entry = { orderId, userId, expiresAt: Infinity };
-    entry.promise = api.get(`/orders/${orderId}/cancel-preview`, { timeout: 12000, activity: false })
-      .then(({ data }) => {
-        entry.expiresAt = Date.now() + 5000;
-        return data;
-      })
-      .catch((error) => {
-        if (previewRequest.current === entry) previewRequest.current = null;
-        throw error;
-      });
-    previewRequest.current = entry;
-    return entry.promise;
-  };
-
-  const closeCancelModal = () => {
-    cancelViewVersion.current += 1;
-    setCancelOrder(null);
-    setCancelPreview(null);
-  };
-
-  const openCancelModal = async (order, fresh = false) => {
-    const version = ++cancelViewVersion.current;
+  const openCancelModal = async (order) => {
     setCancelOrder(order);
     setCancelPreview(null);
     setCancelLoading(true);
     try {
-      const data = await fetchCancelPreview(order._id, fresh);
-      if (version === cancelViewVersion.current) setCancelPreview(data);
+      const res = await api.get(`/orders/${order._id}/cancel-preview`);
+      setCancelPreview(res.data);
     } catch (err) {
-      if (version === cancelViewVersion.current) {
-        appAlert(err.response?.data?.message || 'Không thể xem chính sách hủy', { type: 'error' });
-        closeCancelModal();
-      }
+      appAlert(err.response?.data?.message || 'Không thể xem chính sách hủy', { type: 'error' });
+      setCancelOrder(null);
     } finally {
-      if (version === cancelViewVersion.current) setCancelLoading(false);
+      setCancelLoading(false);
     }
   };
 
   const handleConfirmCancel = async () => {
-    if (!cancelOrder || !cancelPreview || cancelling || cancelPreview.canCancel === false) return;
+    if (!cancelOrder) return;
     setCancelling(true);
     try {
-      const { data } = await api.post(`/orders/${cancelOrder._id}/cancel`, {
-        expectedRefundAmount: cancelPreview.refundAmount,
-        responseView: 'status',
-      });
-      ordersVersion.current += 1;
-      setOrders((current) => current.map((order) => order._id === cancelOrder._id
-        ? { ...order, ...data.order, status: 'Cancelled' } : order));
-      previewRequest.current = null;
-      closeCancelModal();
-      if (Number.isFinite(data.walletBalance)) setBalance(data.walletBalance);
-      else if (data.refundAmount > 0) fetchBalance?.();
-      appAlert(data.message || t('orders.cancelSuccess'), { type: 'success' });
+      const res = await api.post(`/orders/${cancelOrder._id}/cancel`);
+      appAlert(res.data.message || t('orders.cancelSuccess'), { type: 'success' });
+      setCancelOrder(null);
+      setCancelPreview(null);
+      await refreshOrders();
+      fetchBalance?.();
     } catch (err) {
-      if (err.response?.data?.code === 'REFUND_QUOTE_CHANGED') {
-        openCancelModal(cancelOrder, true);
-      }
       appAlert(err.response?.data?.message || 'Hủy đơn thất bại', { type: 'error' });
     } finally {
       setCancelling(false);
@@ -424,8 +379,6 @@ const Orders = () => {
                       {canCancel && (
                         <button
                           type="button"
-                          onPointerEnter={() => fetchCancelPreview(order._id).catch(() => {})}
-                          onFocus={() => fetchCancelPreview(order._id).catch(() => {})}
                           onClick={() => openCancelModal(order)}
                           className="bg-red-50 text-red-600 border border-red-200 px-4 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-red-100 text-sm"
                         >
@@ -655,7 +608,7 @@ const Orders = () => {
       {cancelOrder && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white w-full max-w-md rounded-[2rem] shadow-2xl p-8 relative">
-            <button type="button" disabled={cancelling} onClick={closeCancelModal} className="absolute top-4 right-4 p-2 text-gray-400 hover:bg-gray-100 rounded-full disabled:opacity-50">
+            <button type="button" onClick={() => { setCancelOrder(null); setCancelPreview(null); }} className="absolute top-4 right-4 p-2 text-gray-400 hover:bg-gray-100 rounded-full">
               <X size={22} />
             </button>
             <h3 className="text-xl font-black text-gray-800 mb-1">{t('orders.cancelTitle')}</h3>

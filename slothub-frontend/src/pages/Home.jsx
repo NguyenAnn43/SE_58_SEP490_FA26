@@ -1,10 +1,6 @@
-import React, { useState, useEffect, useContext, useMemo, useSyncExternalStore } from 'react';
+import React, { useState, useEffect, useContext, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom'; 
-import { getShared } from '../api/axios';
-import { loadTimeSlots } from '../api/timeSlots';
-import { loadCheckoutPage } from '../utils/orderPages';
-import { cartErrorMessage, getCartSnapshot, loadCart, projectCart, subscribeCart, updateCartItem } from '../api/cart';
-import { appAlert } from '../utils/appAlert';
+import api from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import { ShoppingCart, Search, Trash2, Utensils, LogOut, ChevronDown, Wallet, Store, X, Minus, Plus, Receipt, UserCircle, Star, MessageSquare, Trophy, Clock, Heart, Package, Bell } from 'lucide-react';
 import BrandLogo from '../components/BrandLogo'; 
@@ -14,6 +10,7 @@ import FoodCard from '../components/FoodCard';
 import PriceTag, { hasDiscount } from '../components/PriceTag';
 import FoodDetailModal from '../components/FoodDetailModal';
 import ImageSearchButton from '../components/ImageSearchButton';
+import { CART_UPDATED_EVENT } from '../components/ChatWidget';
 import PickupSlotFilter from '../components/PickupSlotFilter';
 import VendorStallFilter from '../components/VendorStallFilter';
 import NotificationBell from '../components/NotificationBell';
@@ -107,15 +104,12 @@ const HighlightStrip = ({ title, hint, items, onAdd, onViewDetail }) => (
 );
 
 const Home = () => {
-  const { balance, user, logout } = useContext(AuthContext);
+  const { balance, user, logout, fetchBalance } = useContext(AuthContext);
   const { t, translateCategory } = useLocale();
   const navigate = useNavigate(); 
   
   const [menuItems, setMenuItems] = useState([]);
-  const { cart: confirmedCart, pending: cartChanges } = useSyncExternalStore(subscribeCart, getCartSnapshot);
-  const cart = useMemo(() => projectCart(confirmedCart, cartChanges), [confirmedCart, cartChanges]);
-  const studentId = user?.role === 'student' ? (user._id || user.id) : null;
-  const canViewMenu = !user || user.role === 'student';
+  const [cart, setCart] = useState({ items: [], totalPrice: 0, vendorOpen: true, vendorStatusMessage: '' });
   const [loading, setLoading] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState(CATEGORY_ALL);
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -124,7 +118,7 @@ const Home = () => {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [detailItem, setDetailItem] = useState(null);
   const [timeSlots, setTimeSlots] = useState([]);
-  const [selectedSlotId, setSelectedSlotId] = useState(null);
+  const [selectedSlotId, setSelectedSlotId] = useState('');
   const [selectedVendorId, setSelectedVendorId] = useState('');
   const [allVendors, setAllVendors] = useState([]);
   const [hideClosedForSlot, setHideClosedForSlot] = useState(true);
@@ -159,47 +153,69 @@ const Home = () => {
   }, [user, navigate]);
 
   useEffect(() => {
-    if (!canViewMenu) return undefined;
-    let active = true;
-    loadTimeSlots()
-      .then((slots) => {
-        if (!active) return;
+    if (user && user.role !== 'student') return;
+
+    const loadData = async () => {
+      setLoading(true);
+      try {
+        const [slotsRes, vendorsRes] = await Promise.all([
+          api.get('/timeslots'),
+          api.get('/vendor'),
+        ]);
+        const slots = slotsRes.data || [];
         setTimeSlots(slots);
+        setAllVendors(Array.isArray(vendorsRes.data) ? vendorsRes.data : []);
+
         let slotId = localStorage.getItem(MENU_VIEW_SLOT_STORAGE_KEY) || '';
         if (!slots.some((s) => s._id === slotId)) {
-          slotId = pickDefaultSlotId(slots) || '';
+          slotId = pickDefaultSlotId(slots);
         }
-        setSelectedSlotId(slotId);
-        if (slotId) localStorage.setItem(MENU_VIEW_SLOT_STORAGE_KEY, slotId);
-      })
-      .catch((err) => {
-        if (active) setSelectedSlotId('');
-        console.error('Lỗi tải khung giờ:', err);
-      });
-    getShared('/vendor')
-      .then(({ data }) => { if (active && Array.isArray(data)) setAllVendors(data); })
-      .catch((err) => console.error('Lỗi tải danh sách quầy:', err));
-    return () => { active = false; };
-  }, [canViewMenu]);
+        if (slotId) {
+          setSelectedSlotId(slotId);
+          localStorage.setItem(MENU_VIEW_SLOT_STORAGE_KEY, slotId);
+        }
 
+        const menuUrl = slotId ? `/menuitems?slotId=${slotId}` : '/menuitems';
+        const menuRes = await api.get(menuUrl);
+        if (Array.isArray(menuRes.data)) setMenuItems(menuRes.data);
+      } catch (err) {
+        console.error("Lỗi tải Menu:", err);
+      }
+      try {
+        if(user?._id && user.role === 'student') { 
+            fetchBalance(); 
+            const cartRes = await api.get('/cart');
+            if (cartRes.data?.items) setCart(cartRes.data);
+            else if (cartRes.data?.cart) setCart(cartRes.data.cart);
+        }
+      } catch (err) {
+        console.error("Lỗi giỏ hàng:", err);
+      }
+      setLoading(false);
+    };
+
+    loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ reload khi đổi user id / ví
+  }, [user?._id, fetchBalance]);
+
+  // Thêm món từ chatbot SlotAI → cập nhật icon giỏ hàng ngay
   useEffect(() => {
-    if (!canViewMenu || selectedSlotId === null) return undefined;
-    let active = true;
-    const url = `/menuitems?view=catalog${selectedSlotId ? `&slotId=${encodeURIComponent(selectedSlotId)}` : ''}`;
-    getShared(url)
-      .then(({ data }) => { if (active && Array.isArray(data)) setMenuItems(data); })
-      .catch((err) => console.error('Lỗi tải menu:', err))
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [canViewMenu, selectedSlotId]);
+    const onCartUpdated = (e) => {
+      if (e.detail?.items) setCart(e.detail);
+    };
+    window.addEventListener(CART_UPDATED_EVENT, onCartUpdated);
+    return () => window.removeEventListener(CART_UPDATED_EVENT, onCartUpdated);
+  }, []);
 
-  useEffect(() => {
-    if (studentId) loadCart().catch((err) => console.error('Lỗi giỏ hàng:', err));
-  }, [studentId]);
-
-  const handleSlotChange = (slotId) => {
+  const handleSlotChange = async (slotId) => {
     setSelectedSlotId(slotId);
     localStorage.setItem(MENU_VIEW_SLOT_STORAGE_KEY, slotId);
+    try {
+      const menuRes = await api.get(`/menuitems?slotId=${slotId}`);
+      if (Array.isArray(menuRes.data)) setMenuItems(menuRes.data);
+    } catch (err) {
+      console.error('Lỗi tải menu theo khung giờ:', err);
+    }
   };
 
   const selectedSlot = timeSlots.find((s) => s._id === selectedSlotId);
@@ -238,26 +254,51 @@ const Home = () => {
   const categories = [CATEGORY_ALL, ...new Set(menuItems.map(i => i.category).filter(Boolean))];
   const displayCategory = (cat) => (cat === CATEGORY_ALL ? t('common.all') : translateCategory(cat));
 
-  const changeCart = (itemOrId, quantity) => {
-    updateCartItem(itemOrId, quantity).catch((err) => appAlert(cartErrorMessage(err), { type: 'error' }));
-  };
-
-  const handleAddToCart = (menuItemId) => {
+  const handleAddToCart = async (menuItemId) => {
     if (!user) {
         alert(t('home.loginToOrder'));
         return navigate('/login'); 
     }
-    changeCart(menuItems.find((item) => item._id === menuItemId) || menuItemId, 1);
+    try {
+      const res = await api.post('/cart/add', { menuItemId, quantity: 1 });
+      setCart(res.data.cart || res.data);
+    } catch (err) {
+      alert(err.response?.data?.message || t('home.cartError'));
+    }
   };
 
-  const filteredItems = useMemo(() => searchItems(menuItems.filter((item) => {
+  const handleUpdateQuantity = async (menuItemId, currentQuantity, change) => {
+    const newQuantity = currentQuantity + change;
+    if (newQuantity === 0) {
+      try {
+        const res = await api.delete(`/cart/remove/${menuItemId}`);
+        setCart(res.data?.cart || res.data);
+      } catch (err) {}
+      return;
+    }
+    try {
+      const res = await api.post('/cart/add', { menuItemId, quantity: change });
+      setCart(res.data?.cart || res.data);
+    } catch (err) {
+      alert([err.response?.data?.message || t('home.qtyError'), err.response?.data?.detail].filter(Boolean).join(' '));
+    }
+  };
+
+  const handleRemoveItem = async (menuItemId) => {
+    try {
+      const res = await api.delete(`/cart/remove/${menuItemId}`);
+      setCart(res.data.cart || res.data);
+    } catch (err) {}
+  };
+
+  const filteredItems = searchItems(menuItems.filter((item) => {
     const matchCategory = selectedCategory === CATEGORY_ALL || item.category === selectedCategory;
     const vendorId = String(item.vendor?._id || item.vendor || '');
     const matchVendor = !selectedVendorId || vendorId === selectedVendorId;
     const matchSlot = !selectedSlotId || !hideClosedForSlot || item.vendorIsOpen !== false;
 
     return matchCategory && matchVendor && matchSlot;
-  }), searchTerm), [menuItems, selectedCategory, selectedVendorId, selectedSlotId, hideClosedForSlot, searchTerm]);
+  }), searchTerm);
 
   // ========== BÁN CHẠY + GIẢM GIÁ (API đã gắn bestsellerRank và sắp món giảm giá lên đầu) ==========
   const showHighlights = !searchTerm.trim() && selectedCategory === CATEGORY_ALL && !selectedVendorId;
@@ -341,14 +382,6 @@ const Home = () => {
     navigate('/checkout');
   };
 
-  const openCart = () => {
-    setIsCartOpen(true);
-    if (studentId) loadCheckoutPage().catch(() => {});
-    if (getCartSnapshot().needsRefresh) {
-      loadCart().catch((error) => appAlert(cartErrorMessage(error), { type: 'error' }));
-    }
-  };
-
   if (user && user.role !== 'student') return (
     <div className="flex h-screen w-full items-center justify-center bg-[#1E293B]">
       <div className="flex flex-col items-center gap-4">
@@ -392,7 +425,7 @@ const Home = () => {
               {/* Header Cart Wrapper (group for hover popover) */}
               <div className="relative group">
                 <button
-                  onClick={openCart}
+                  onClick={() => setIsCartOpen(true)}
                   className="relative p-2.5 bg-gray-50 hover:bg-orange-50 rounded-full border border-gray-200 cursor-pointer hover:shadow-md hover:-translate-y-0.5 transition-all text-gray-600 hover:text-[#F27124] flex items-center justify-center"
                 >
                   <ShoppingCart size={18} className="group-hover:scale-110 transition-transform" />
@@ -441,7 +474,7 @@ const Home = () => {
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              openCart();
+                              setIsCartOpen(true);
                             }}
                             className="bg-gray-900 text-white font-black text-xs px-4 py-2 rounded-xl shadow-md hover:bg-black transition-colors"
                           >
@@ -765,8 +798,6 @@ const Home = () => {
                               key={p._id}
                               src={p.imageUrl}
                               alt={p.name}
-                              loading="lazy"
-                              decoding="async"
                               className="w-11 h-11 rounded-xl object-cover border-2 border-white shadow-sm bg-gray-100"
                               onError={(e) => { e.currentTarget.style.display = 'none'; }}
                             />
@@ -907,16 +938,16 @@ const Home = () => {
                       <div className="flex flex-col flex-1 justify-between">
                         <div className="flex justify-between items-start gap-2">
                           <p className="font-bold text-gray-800 text-[13px] sm:text-sm leading-tight line-clamp-2">{i.menuItem?.name}</p>
-                          <button onClick={() => changeCart(i.menuItem, null)} className="text-gray-300 hover:text-red-500 transition-colors shrink-0 mt-0.5"><X size={16}/></button>
+                          <button onClick={() => handleRemoveItem(i.menuItem?._id)} className="text-gray-300 hover:text-red-500 transition-colors shrink-0 mt-0.5"><X size={16}/></button>
                         </div>
                         <div className="flex justify-between items-center mt-3">
                           <PriceTag item={i.menuItem} quantity={i.quantity} size="sm" className="items-end" />
                           <div className="flex items-center bg-gray-50 rounded-full border border-gray-200 p-0.5">
-                            <button onClick={() => changeCart(i.menuItem, -1)} className="w-6 h-6 flex items-center justify-center rounded-full text-gray-500 hover:bg-white hover:shadow-sm transition-all">
+                            <button onClick={() => handleUpdateQuantity(i.menuItem?._id, i.quantity, -1)} className="w-6 h-6 flex items-center justify-center rounded-full text-gray-500 hover:bg-white hover:shadow-sm transition-all">
                               {i.quantity === 1 ? <Trash2 size={12} className="text-red-500" /> : <Minus size={12} />}
                             </button>
                             <span className="w-6 text-center font-black text-gray-800 text-xs">{i.quantity}</span>
-                            <button onClick={() => changeCart(i.menuItem, 1)} className="w-6 h-6 flex items-center justify-center rounded-full text-gray-500 hover:bg-white hover:shadow-sm transition-all"><Plus size={12} /></button>
+                            <button onClick={() => handleUpdateQuantity(i.menuItem?._id, i.quantity, 1)} className="w-6 h-6 flex items-center justify-center rounded-full text-gray-500 hover:bg-white hover:shadow-sm transition-all"><Plus size={12} /></button>
                           </div>
                         </div>
                       </div>
@@ -957,6 +988,13 @@ const Home = () => {
           itemId={detailItem._id}
           initialItem={detailItem}
           onClose={() => setDetailItem(null)}
+          onAddedToCart={(data) => setCart(data?.cart || data)}
+          onItemUpdated={(updated) => {
+            setMenuItems((prev) =>
+              prev.map((i) => (i._id === updated._id ? { ...i, rating: updated.rating, numReviews: updated.numReviews, reviews: updated.reviews } : i))
+            );
+            setDetailItem((d) => (d?._id === updated._id ? { ...d, ...updated } : d));
+          }}
         />
       )}
 

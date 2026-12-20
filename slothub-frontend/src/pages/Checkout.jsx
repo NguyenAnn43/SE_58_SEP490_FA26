@@ -1,10 +1,6 @@
-import React, { useState, useEffect, useContext, useMemo, useCallback, useSyncExternalStore } from 'react';
+import React, { useState, useEffect, useContext, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api, { getShared } from '../api/axios';
-import { cartErrorMessage, getCartSnapshot, loadCart, projectCart, subscribeCart, updateCartItem } from '../api/cart';
-import { loadTimeSlots } from '../api/timeSlots';
-import { loadOrdersPage } from '../utils/orderPages';
-import { beginRequestActivity } from '../utils/requestActivity';
+import api from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import {
   ArrowLeft, Wallet, Receipt, Clock, FileText,
@@ -16,6 +12,7 @@ import { PICKUP_SLOT_STORAGE_KEY, PICKUP_DATE_STORAGE_KEY, pickDefaultSlotId, ge
 import { useLocale } from '../context/LocaleContext';
 import { appAlert } from '../utils/appAlert';
 import LanguageToggle from '../components/LanguageToggle';
+import { PaymentResultPreviewButtons } from './PaymentResult';
 
 /** Chuẩn hóa ID quầy — đồng bộ với backend */
 const normalizeVendorId = (vendor) => {
@@ -41,17 +38,12 @@ const getCartItemMenuId = (cartItem) => {
 };
 
 const Checkout = () => {
-  const { balance, setBalance, fetchBalance, user } = useContext(AuthContext);
-  const userId = user?._id || user?.id;
+  const { balance, fetchBalance, user } = useContext(AuthContext);
   const { t } = useLocale();
   const navigate = useNavigate();
 
-  const { cart: confirmedCart, pending: cartChanges, needsRefresh } = useSyncExternalStore(subscribeCart, getCartSnapshot);
-  const cart = useMemo(() => projectCart(confirmedCart, cartChanges), [confirmedCart, cartChanges]);
-  const [cartReady, setCartReady] = useState(false);
-  const [slotsReady, setSlotsReady] = useState(false);
-  const [loadError, setLoadError] = useState('');
-  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [cart, setCart] = useState({ items: [], totalPrice: 0, vendorOpen: true, vendorStatusMessage: '' });
+  const [loading, setLoading] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
 
   const [pickupSlot, setPickupSlot] = useState('');
@@ -59,36 +51,34 @@ const Checkout = () => {
   const [note, setNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('wallet');
   const [timeSlots, setTimeSlots] = useState([]);
-  const [selectedIds, setSelectedIds] = useState(() => cart.items.map(getCartItemMenuId).filter(Boolean));
+  const [selectedIds, setSelectedIds] = useState([]);
   const [voucherCode, setVoucherCode] = useState('');
   const [myVouchers, setMyVouchers] = useState([]);
-  const [vouchersLoading, setVouchersLoading] = useState(true);
   const [cancelPolicy, setCancelPolicy] = useState(null);
+  const cartInitialized = React.useRef(false);
 
   const slotPeriods = t('slotPeriods');
 
   useEffect(() => {
-    if (!userId) {
-      navigate('/login');
-      return undefined;
-    }
-    let active = true;
-    setCartReady(false);
-    setSlotsReady(false);
-    setLoadError('');
+    if (!user) return navigate('/login');
 
-    loadCart({ reuseRecent: true })
-      .then((cartRes) => {
-        if (!active) return;
+    const loadData = async () => {
+      try {
+        const [cartRes, slotsRes, vouchersRes, policyRes] = await Promise.all([
+          api.get('/cart'),
+          api.get('/timeslots'),
+          api.get('/forum/my-vouchers').catch(() => ({ data: [] })),
+          api.get('/orders/cancellation-policy').catch(() => ({ data: null })),
+        ]);
+        if (cartRes.data?.items) setCart(cartRes.data);
+        else if (cartRes.data?.cart) setCart(cartRes.data.cart);
         const cartData = cartRes.data?.items ? cartRes.data : cartRes.data?.cart;
-        setSelectedIds((cartData?.items || []).map(getCartItemMenuId).filter(Boolean));
-        setCartReady(true);
-      })
-      .catch(() => { if (active) setLoadError('Không tải được giỏ hàng.'); });
-
-    loadTimeSlots()
-      .then((slots) => {
-        if (!active) return;
+        if (cartData?.items?.length && !cartInitialized.current) {
+          const ids = cartData.items.map(getCartItemMenuId).filter(Boolean);
+          setSelectedIds(ids);
+          cartInitialized.current = true;
+        }
+        const slots = slotsRes.data || [];
         setTimeSlots(slots);
         const savedDate = localStorage.getItem(PICKUP_DATE_STORAGE_KEY);
         const initialDate = savedDate === 'tomorrow' ? 'tomorrow' : 'today';
@@ -106,42 +96,51 @@ const Checkout = () => {
         } else if (available.length) {
           initial = pickDefaultSlotId(slots, resolvedDate);
         }
-        setPickupSlot(initial);
-        setSlotsReady(true);
-      })
-      .catch(() => { if (active) setLoadError('Không tải được khung giờ nhận món.'); });
-    return () => { active = false; };
-  }, [userId, navigate, loadAttempt]);
-
-  useEffect(() => {
-    if (!userId) return undefined;
-    let active = true;
-    setVouchersLoading(true);
-    getShared('/forum/my-vouchers', { timeout: 12000 })
-      .then(({ data }) => { if (active) setMyVouchers(data || []); })
-      .catch(() => {})
-      .finally(() => { if (active) setVouchersLoading(false); });
-    getShared('/orders/cancellation-policy', { timeout: 12000 })
-      .then(({ data }) => { if (active) setCancelPolicy(data); })
-      .catch(() => {});
-    fetchBalance(true);
-    return () => { active = false; };
-  }, [userId, fetchBalance]);
-
-  const changeCart = async (menuItemId, quantity) => {
-    if (isProcessing || !cartReady) return;
-    const menuItem = cart.items.find((item) => getCartItemMenuId(item) === String(menuItemId))?.menuItem;
-    try {
-      const updated = await updateCartItem(menuItem || menuItemId, quantity);
-      if (updated?.items && !updated.items.some((item) => getCartItemMenuId(item) === String(menuItemId))) {
-        setSelectedIds((prev) => prev.filter((id) => id !== String(menuItemId)));
+        if (initial) setPickupSlot(initial);
+        setMyVouchers(vouchersRes.data || []);
+        setCancelPolicy(policyRes.data || null);
+      } catch (err) {
+        console.error("Lỗi tải dữ liệu checkout:", err);
+      } finally {
+        setLoading(false);
       }
+    };
+
+    loadData();
+    fetchBalance();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ load cart khi đổi user
+  }, [user, navigate]);
+
+  const handleUpdateQuantity = async (menuItemId, currentQuantity, change) => {
+    const newQuantity = currentQuantity + change;
+    if (newQuantity === 0) {
+      try {
+        const res = await api.delete(`/cart/remove/${menuItemId}`);
+        setCart(res.data?.cart || res.data);
+        setSelectedIds((prev) => prev.filter((id) => id !== String(menuItemId)));
+      } catch (err) {
+        console.error("Lỗi xóa món:", err);
+      }
+      return;
+    }
+    try {
+      const res = await api.post('/cart/add', { menuItemId, quantity: change });
+      setCart(res.data?.cart || res.data);
     } catch (err) {
-      appAlert(cartErrorMessage(err), { type: 'error' });
+      appAlert([err.response?.data?.message || "Lỗi cập nhật số lượng", err.response?.data?.detail].filter(Boolean).join(' '), { type: 'error' });
     }
   };
 
-  const handleRemoveItem = (menuItemId) => changeCart(menuItemId, null);
+  const handleRemoveItem = async (menuItemId) => {
+    try {
+      const res = await api.delete(`/cart/remove/${menuItemId}`);
+      setCart(res.data?.cart || res.data);
+      const sid = String(menuItemId);
+      setSelectedIds((prev) => prev.filter((id) => id !== sid));
+    } catch (err) {
+      console.error("Lỗi xóa món:", err);
+    }
+  };
 
   const isItemSelected = (cartItemOrId) => {
     const id = typeof cartItemOrId === 'string' ? cartItemOrId : getCartItemMenuId(cartItemOrId);
@@ -158,7 +157,6 @@ const Checkout = () => {
   const todaySlotCount = useMemo(() => countTodayPickupSlots(timeSlots), [timeSlots]);
 
   const handlePickupDateChange = (nextDate) => {
-    if (!slotsReady) return;
     if (nextDate === 'today' && todaySlotCount === 0) {
       appAlert(t('checkout.pickupNoSlotsToday'), { type: 'warning' });
       return;
@@ -278,7 +276,6 @@ const Checkout = () => {
   }, [groupedCart, selectedIds, selectedSlot]);
 
   const toggleItemSelection = (menuItemId) => {
-    if (!cartReady) return;
     const id = String(menuItemId);
     if (!id) return;
     setSelectedIds((prev) =>
@@ -287,7 +284,6 @@ const Checkout = () => {
   };
 
   const toggleVendorSelection = (group) => {
-    if (!cartReady) return;
     const ids = group.items.map(getCartItemMenuId).filter(Boolean);
     const allSelected = ids.length > 0 && ids.every((id) => selectedIds.includes(id));
     setSelectedIds((prev) => {
@@ -297,30 +293,12 @@ const Checkout = () => {
   };
 
   const selectAllItems = () => {
-    if (!cartReady) return;
     setSelectedIds((cart.items || []).map(getCartItemMenuId).filter(Boolean));
   };
 
   const isEnoughBalance = balance >= payableTotal;
-  const waitingForVoucher = vouchersLoading && Boolean(voucherCode.trim());
-  const checkoutReady = cartReady && slotsReady && !loadError && !waitingForVoucher;
-  const retryCheckout = () => setLoadAttempt((attempt) => attempt + 1);
 
   const handlePlaceOrder = async () => {
-    if (isProcessing || !checkoutReady || getCartSnapshot().pending.length) return;
-    if (getCartSnapshot().needsRefresh) {
-      setIsProcessing(true);
-      const finish = beginRequestActivity('Đang kiểm tra lại giỏ hàng…');
-      try {
-        await loadCart();
-      } catch (err) {
-        appAlert(cartErrorMessage(err), { type: 'error' });
-      } finally {
-        finish();
-        setIsProcessing(false);
-      }
-      return;
-    }
     if (selectedItems.length === 0) {
       return appAlert('Vui lòng chọn ít nhất một món để thanh toán!', { type: 'warning' });
     }
@@ -338,7 +316,6 @@ const Checkout = () => {
 
     setIsProcessing(true);
     try {
-      if (paymentMethod === 'wallet') loadOrdersPage().catch(() => {});
       const selectedMenuItemIds = selectedItems.map((i) => getCartItemMenuId(i)).filter(Boolean);
       const res = await api.post('/orders', {
         paymentMethod,
@@ -348,7 +325,6 @@ const Checkout = () => {
         note,
         selectedMenuItemIds,
         voucherCode: voucherCode.trim() || undefined,
-        responseView: 'checkout',
       });
 
       const orderCount = res.data.orders?.length || 1;
@@ -364,14 +340,13 @@ const Checkout = () => {
         return;
       }
 
-      if (Number.isFinite(res.data.walletBalance)) setBalance(res.data.walletBalance);
-      else fetchBalance();
-
-      const pickupMessage = 'Bạn có thể xem mã QR/OTP trong mục Đơn hàng và nhận mã qua email khi quầy xác nhận đơn.';
-      appAlert(
-        orderCount > 1 ? `Đã đặt ${orderCount} đơn tại ${orderCount} quầy. ${pickupMessage}` : pickupMessage,
+      await appAlert(
+        orderCount > 1
+          ? `Đã đặt ${orderCount} đơn tại ${orderCount} quầy! Mã QR/OTP đã gửi về email và có trong mục Đơn hàng.`
+          : 'Đặt hàng thành công! Mã QR/OTP đã gửi về email và có trong mục Đơn hàng.',
         { type: 'success', title: 'Đặt hàng thành công' }
       );
+      await fetchBalance();
       navigate('/orders');
     } catch (err) {
       const msg = err.response?.data?.message || err.response?.data?.error || 'Lỗi khi đặt hàng!';
@@ -381,19 +356,20 @@ const Checkout = () => {
     }
   };
 
+  if (loading) return (
+    <div className="flex h-screen items-center justify-center bg-[#F9FAFB]">
+      <div className="flex flex-col items-center gap-4">
+        <Loader2 size={44} className="text-[#F27124] animate-spin" />
+        <p className="text-gray-500 font-bold animate-pulse">Đang tải dữ liệu thanh toán...</p>
+      </div>
+    </div>
+  );
+
   if (!cart.items?.length) return (
     <div className="flex flex-col h-screen items-center justify-center bg-[#F9FAFB]">
       <Receipt size={64} className="text-gray-300 mb-4" />
-      <h2 className="text-2xl font-black text-gray-800 mb-2">{!cartReady ? 'Thanh toán' : needsRefresh ? 'Cần xác nhận lại giỏ hàng' : 'Giỏ hàng trống'}</h2>
-      <p className="text-gray-500 font-medium mb-6">
-        {loadError || (!cartReady ? 'Đang tải giỏ hàng…' : needsRefresh ? 'Server chưa xác nhận thay đổi gần nhất.' : 'Bạn chưa chọn món nào để thanh toán cả.')}
-      </p>
-      {loadError && <button type="button" onClick={retryCheckout} className="mb-4 rounded-xl bg-[#F27124] px-6 py-2 font-bold text-white">Tải lại</button>}
-      {cartReady && slotsReady && needsRefresh && !loadError && (
-        <button type="button" onClick={handlePlaceOrder} disabled={isProcessing || cartChanges.length > 0} className="mb-3 rounded-xl bg-[#F27124] px-8 py-3.5 font-bold text-white disabled:opacity-50">
-          {isProcessing ? 'Đang kiểm tra giỏ…' : 'Kiểm tra lại giỏ hàng'}
-        </button>
-      )}
+      <h2 className="text-2xl font-black text-gray-800 mb-2">Giỏ hàng trống</h2>
+      <p className="text-gray-500 font-medium mb-6">Bạn chưa chọn món nào để thanh toán cả.</p>
       <button
         onClick={() => navigate('/')}
         className="bg-gray-900 text-white px-8 py-3.5 rounded-xl font-bold hover:bg-black transition-all shadow-lg active:scale-95"
@@ -423,13 +399,6 @@ const Checkout = () => {
         <LanguageToggle className="ml-auto shrink-0" />
       </header>
 
-      {loadError && (
-        <div role="alert" className="relative mx-auto mt-4 flex max-w-4xl items-center justify-between gap-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">
-          {loadError}
-          <button type="button" onClick={retryCheckout} className="shrink-0 rounded-lg bg-white px-3 py-1.5">Tải lại</button>
-        </div>
-      )}
-
       <div className="max-w-[1100px] mx-auto mt-8 flex flex-col lg:flex-row gap-8 px-4 relative z-10">
 
         {/* ================= CỘT TRÁI: THÔNG TIN GIAO HÀNG ================= */}
@@ -454,7 +423,6 @@ const Checkout = () => {
                   <button
                     key={day}
                     type="button"
-                    disabled={!slotsReady}
                     onClick={() => handlePickupDateChange(day)}
                     className={`p-4 rounded-2xl border-2 text-left transition-all cursor-pointer ${isDaySelected
                       ? 'border-[#F27124] bg-orange-50 shadow-md'
@@ -474,9 +442,7 @@ const Checkout = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 relative z-10">
-              {!slotsReady ? (
-                !loadError && <p role="status" className="col-span-2 rounded-2xl bg-gray-50 p-4 text-sm font-semibold text-gray-600">Đang tải khung giờ nhận món…</p>
-              ) : availableSlots.length === 0 ? (
+              {availableSlots.length === 0 ? (
                 <p className="text-amber-700 font-medium col-span-2 bg-amber-50 border border-amber-100 rounded-2xl p-4">
                   {t('checkout.pickupNoSlotsToday')}
                 </p>
@@ -669,11 +635,11 @@ const Checkout = () => {
                           </label>
                           <div className="flex items-center justify-between bg-gray-50 p-2 rounded-xl border border-gray-100 ml-8">
                             <div className="flex items-center">
-                              <button type="button" disabled={isProcessing} onClick={() => changeCart(itemId, -1)} className="w-8 h-8 flex items-center justify-center rounded-full bg-white text-gray-600 shadow-sm hover:bg-orange-50 hover:text-[#F27124] transition-colors">
+                              <button type="button" onClick={() => handleUpdateQuantity(itemId, i.quantity, -1)} className="w-8 h-8 flex items-center justify-center rounded-full bg-white text-gray-600 shadow-sm hover:bg-orange-50 hover:text-[#F27124] transition-colors">
                                 {i.quantity === 1 ? <Trash2 size={14} className="text-red-500" /> : <Minus size={14} />}
                               </button>
                               <span className="w-10 text-center font-black text-gray-900">{i.quantity}</span>
-                              <button type="button" disabled={isProcessing} onClick={() => changeCart(itemId, 1)} className="w-8 h-8 flex items-center justify-center rounded-full bg-[#F27124] text-white shadow-sm hover:bg-[#D95F1B] transition-colors">
+                              <button type="button" onClick={() => handleUpdateQuantity(itemId, i.quantity, 1)} className="w-8 h-8 flex items-center justify-center rounded-full bg-[#F27124] text-white shadow-sm hover:bg-[#D95F1B] transition-colors">
                                 <Plus size={14} />
                               </button>
                             </div>
@@ -716,9 +682,7 @@ const Checkout = () => {
               )}
               <div className="mt-3">
                 <p className="text-xs font-bold text-gray-600 mb-2">{t('checkout.voucherQuickPick')}</p>
-                {vouchersLoading ? (
-                  <p role="status" className="text-xs font-medium text-gray-500">Đang tải voucher…</p>
-                ) : myVouchers.length > 0 ? (
+                {myVouchers.length > 0 ? (
                   <div className="flex flex-wrap gap-2">
                     {myVouchers.slice(0, 8).map((v) => {
                       const vid = getVoucherVendorId(v);
@@ -800,7 +764,7 @@ const Checkout = () => {
 
             <button
               onClick={handlePlaceOrder}
-              disabled={isProcessing || !checkoutReady || cartChanges.length > 0 || (!needsRefresh && (selectedItems.length === 0 || !!closedSelectedVendor || availableSlots.length === 0 || !pickupSlot || (paymentMethod === 'wallet' && !isEnoughBalance)))}
+              disabled={isProcessing || selectedItems.length === 0 || !!closedSelectedVendor || availableSlots.length === 0 || !pickupSlot || (paymentMethod === 'wallet' && !isEnoughBalance)}
               className={`w-full flex items-center justify-center gap-2 py-4 rounded-2xl font-black text-lg transition-all shadow-xl ${selectedItems.length === 0 || closedSelectedVendor || (paymentMethod === 'wallet' && !isEnoughBalance)
                 ? 'bg-gray-100 text-gray-400 cursor-not-allowed shadow-none border border-gray-200'
                 : paymentMethod === 'payos'
@@ -808,7 +772,7 @@ const Checkout = () => {
                   : 'bg-gradient-to-r from-[#F27124] to-[#ff985e] text-white shadow-orange-500/30 hover:scale-[1.02] active:scale-95'
                 }`}
             >
-              {isProcessing ? <><Loader2 className="animate-spin" size={24} /> {needsRefresh ? 'Đang kiểm tra giỏ…' : 'Đang xử lý đơn…'}</> : cartChanges.length ? 'Đang đồng bộ giỏ hàng…' : needsRefresh ? 'Kiểm tra lại giỏ hàng' : (
+              {isProcessing ? <Loader2 className="animate-spin" size={24} /> : (
                 <>
                   {selectedItems.length === 0 ? 'CHỌN MÓN ĐỂ THANH TOÁN' : closedSelectedVendor ? 'QUẦY KHÔNG PHỤC VỤ' : paymentMethod === 'payos' ? (
                     <><QrCode size={24} /> QUÉT MÃ THANH TOÁN{selectedVendorCount > 1 ? ` (${selectedVendorCount} ĐƠN)` : ''}</>
@@ -818,6 +782,9 @@ const Checkout = () => {
                 </>
               )}
             </button>
+
+            {/* Chỉ hiện trên localhost: xem thử trang kết quả thanh toán (không trừ tiền, không tạo đơn) */}
+            <PaymentResultPreviewButtons className="mt-4" />
           </div>
         </aside>
 

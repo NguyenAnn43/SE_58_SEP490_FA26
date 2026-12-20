@@ -3,7 +3,6 @@ const router = express.Router();
 const { protect } = require('../middlewares/authMiddleware');
 const {
     createOrder,
-    createOrderFromDraft,
     getMyOrders,
     updateOrderStatus,
     verifyVendorPickup,
@@ -25,7 +24,6 @@ router.use(protect);
 
 // [POST] Sinh viên đặt món
 router.post('/', createOrder);
-router.post('/from-draft', createOrderFromDraft);
 
 // [GET] Sinh viên xem lịch sử đơn hàng (kèm trạng thái duyệt, lý do từ chối, hoàn tiền)
 router.get('/my-orders', getMyOrders);

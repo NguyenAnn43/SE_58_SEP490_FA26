@@ -30,13 +30,17 @@ const cartSchema = new mongoose.Schema({
 cartSchema.pre('save', async function() {
     try {
         const MenuItem = mongoose.model('MenuItem');
-        const itemIds = this.items.map(({ menuItem }) => menuItem?._id || menuItem);
-        const ids = itemIds.filter(Boolean);
-        const products = ids.length ? await MenuItem.find({ _id: { $in: ids } }).select('price').lean() : [];
-        const prices = new Map(products.map(({ _id, price }) => [String(_id), price]));
-        this.totalPrice = this.items.reduce((total, item, index) => (
-            total + (prices.get(String(itemIds[index])) || 0) * item.quantity
-        ), 0);
+        let total = 0;
+        for (const item of this.items) {
+            // Chỉ tính tiền nếu có menuItem
+            if (item.menuItem) {
+                const product = await MenuItem.findById(item.menuItem);
+                if (product && product.price) {
+                    total += product.price * item.quantity;
+                }
+            }
+        }
+        this.totalPrice = total;
     } catch (error) {
         console.error("❌ Lỗi khi tính tổng tiền giỏ hàng:", error);
     }

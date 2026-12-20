@@ -77,13 +77,11 @@ exports.addToCart = async (req, res) => {
         if (!Number.isInteger(quantity) || quantity === 0) {
             return res.status(400).json({ message: 'Số lượng không hợp lệ!' });
         }
-        const [item, existingCart] = await Promise.all([
-            MenuItem.findById(menuItemId),
-            Cart.findOne({ user: req.user.id })
-        ]);
+        const item = await MenuItem.findById(menuItemId);
         if (!item) return res.status(404).json({ message: 'Không tìm thấy món ăn!' });
 
-        const cart = existingCart || new Cart({ user: req.user.id, items: [] });
+        let cart = await Cart.findOne({ user: req.user.id });
+        if (!cart) cart = new Cart({ user: req.user.id, items: [] });
 
         // Kiểm tra xem món này đã có trong giỏ chưa
         const itemIndex = cart.items.findIndex(p => p.menuItem.toString() === String(menuItemId));

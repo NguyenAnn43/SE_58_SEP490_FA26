@@ -289,16 +289,16 @@ const getVendorWalletSummary = async (req, res) => {
         if (!isVendorRole(req.user.role)) {
             return res.status(403).json({ message: 'Chỉ chủ quầy mới truy cập được!' });
         }
-        const [vendor, user, payoutRequests] = await Promise.all([
-            Vendor.findOne({ owner: req.user.id }),
-            User.findById(req.user.id).select('walletBalance bankAccount name email'),
-            Transaction.find({ userId: req.user.id, type: 'PAYOUT' }).sort({ createdAt: -1 }).limit(30),
-        ]);
+        const vendor = await Vendor.findOne({ owner: req.user.id });
+        const user = await User.findById(req.user.id).select('walletBalance bankAccount name email');
 
-        const orderRevenue = vendor
-            ? await Transaction.find({ vendorId: vendor._id, type: 'PAYMENT', status: 'SUCCESS' })
-                .sort({ createdAt: -1 }).limit(30)
-            : [];
+        const [payoutRequests, orderRevenue] = await Promise.all([
+            Transaction.find({ userId: req.user.id, type: 'PAYOUT' }).sort({ createdAt: -1 }).limit(30),
+            vendor
+                ? Transaction.find({ vendorId: vendor._id, type: 'PAYMENT', status: 'SUCCESS' })
+                    .sort({ createdAt: -1 }).limit(30)
+                : []
+        ]);
 
         const transactions = [...payoutRequests, ...orderRevenue]
             .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))

@@ -56,13 +56,10 @@ const applyOrderCompletion = async (order, meta = {}) => {
         return { alreadyCompleted: true };
     }
     const prevStatus = order.status;
-    if (order.items.length) {
-        await MenuItem.bulkWrite(order.items.map(({ menuItem, quantity }) => ({
-            updateOne: {
-                filter: { _id: menuItem?._id || menuItem },
-                update: { $inc: { countInStock: -quantity, totalSold: quantity } }
-            }
-        })));
+    for (const item of order.items) {
+        await MenuItem.findByIdAndUpdate(item.menuItem, {
+            $inc: { countInStock: -item.quantity, totalSold: item.quantity }
+        });
     }
     order.status = 'Completed';
     await order.save();
@@ -95,22 +92,7 @@ const applyOrderCompletion = async (order, meta = {}) => {
 
 const CART_POPULATE = {
     path: 'items.menuItem',
-    select: 'vendor name price discountPercent discountStartAt discountEndAt isAvailable countInStock calories',
-    populate: { path: 'vendor', select: 'owner name openTime closeTime isActive isPaused pauseReason pausedUntil' }
-};
-
-const ORDER_RESPONSE_POPULATE = [
-    { path: 'vendor', select: 'name' },
-    { path: 'items.menuItem', select: 'name price imageUrl' }
-];
-
-const orderResponse = async (orders, view) => {
-    if (view === 'checkout') {
-        return orders.map(({ _id, totalPrice, status, paymentStatus, approvalStatus }) => ({
-            _id, totalPrice, status, paymentStatus, approvalStatus
-        }));
-    }
-    return Order.populate(orders, ORDER_RESPONSE_POPULATE);
+    populate: { path: 'vendor', select: 'name openTime closeTime isActive isPaused pauseReason pausedUntil' }
 };
 
 const buildVendorGroups = (cartItems, selectedMenuItemIds) => {
@@ -134,10 +116,10 @@ const buildVendorGroups = (cartItems, selectedMenuItemIds) => {
     return { itemsToProcess, vendorGroups };
 };
 
-const processVendorGroup = (cartItems, slotOpts) => {
+const processVendorGroup = async (cartItems, slotOpts) => {
     let totalAmount = 0;
     const processedItems = [];
-    const vendor = cartItems[0].menuItem.vendor;
+    let vendorId = null;
 
     for (const cartItem of cartItems) {
         const itemDb = cartItem.menuItem;
@@ -146,6 +128,7 @@ const processVendorGroup = (cartItems, slotOpts) => {
                 error: `Món ${itemDb ? itemDb.name : 'không xác định'} đã hết hoặc không đủ số lượng!`
             };
         }
+        vendorId = itemDb.vendor?._id || itemDb.vendor;
         // Giá chốt tại thời điểm đặt (đã trừ giảm giá món nếu đang áp dụng) — tính ở server
         const unitPrice = getEffectivePrice(itemDb);
         totalAmount += unitPrice * cartItem.quantity;
@@ -157,12 +140,13 @@ const processVendorGroup = (cartItems, slotOpts) => {
         });
     }
 
+    const vendor = await Vendor.findById(vendorId);
     const vendorCheck = getVendorStatus(vendor, slotOpts);
     if (!vendorCheck.isOpen) {
         return { error: vendorCheck.message };
     }
 
-    return { vendorId: normalizeVendorId(vendor), vendor, totalAmount, processedItems };
+    return { vendorId: normalizeVendorId(vendorId), vendor, totalAmount, processedItems };
 };
 
 const removeProcessedCartItems = async (cart, processedMenuItemIds) => {
@@ -175,36 +159,14 @@ const removeProcessedCartItems = async (cart, processedMenuItemIds) => {
 };
 
 // 1. [POST] Sinh viên đặt đồ ăn (hỗ trợ chọn món + nhiều quầy)
-const loadDraftItems = async (items) => {
-    const menuItems = await MenuItem.find(
-        { _id: { $in: items.map((item) => item._id) } },
-        CART_POPULATE.select
-    ).populate(CART_POPULATE.populate).lean();
-    const byId = new Map(menuItems.map((item) => [String(item._id), item]));
-    return items.map(({ _id, quantity }) => ({ menuItem: byId.get(_id), quantity }));
-};
-
-const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
+const createOrderCore = async (req, res, idempotencyKey) => {
     try {
-        const { paymentMethod, note, pickupSlot, pickupDate, selectedMenuItemIds, voucherCode, items } = req.body;
-        const responseView = fromDraft ? 'checkout' : req.body.responseView;
+        const { paymentMethod, note, pickupSlot, pickupDate, selectedMenuItemIds, voucherCode } = req.body;
         const userId = req.user.id;
 
         if (!pickupSlot) return res.status(400).json({ message: 'Vui lòng chọn khung giờ nhận hàng!' });
-        if (fromDraft && (
-            !Array.isArray(items) || !items.length
-            || items.some((item) => !mongoose.isObjectIdOrHexString(item?._id)
-                || typeof item._id !== 'string' || item._id !== item._id.toLowerCase()
-                || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 50)
-            || new Set(items.map((item) => item._id)).size !== items.length
-        )) {
-            return res.status(400).json({ message: 'Món ăn hoặc số lượng trong đơn nháp không hợp lệ!' });
-        }
-        const [slot, source] = await Promise.all([
-            TimeSlot.findById(pickupSlot),
-            fromDraft ? loadDraftItems(items) : Cart.findOne({ user: userId }).populate(CART_POPULATE)
-        ]);
-        if (!slot || slot.isActive === false) return res.status(400).json({ message: 'Khung giờ không hợp lệ!' });
+        const slot = await TimeSlot.findById(pickupSlot);
+        if (!slot) return res.status(400).json({ message: 'Khung giờ không hợp lệ!' });
 
         const scheduleCheck = validatePickupSchedule({
             startTime: slot.startTime,
@@ -224,16 +186,12 @@ const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
         const { pickupSlotStartAt, pickupSlotEndAt, pickupDay } = pickupSchedule;
         const slotOpts = { slotStart: slot.startTime, slotEnd: slot.endTime };
 
-        const cart = fromDraft ? null : source;
-        const orderItems = fromDraft ? source : cart?.items;
-        if (!orderItems?.length) {
+        const cart = await Cart.findOne({ user: userId }).populate(CART_POPULATE);
+        if (!cart || cart.items.length === 0) {
             return res.status(400).json({ message: 'Giỏ hàng đang trống!' });
         }
 
-        if (fromDraft && orderItems.some((item) => !item.menuItem?.vendor)) {
-            return res.status(400).json({ message: 'Một món trong đơn nháp không còn được bán.' });
-        }
-        const { itemsToProcess, vendorGroups } = buildVendorGroups(orderItems, fromDraft ? null : selectedMenuItemIds);
+        const { itemsToProcess, vendorGroups } = buildVendorGroups(cart.items, selectedMenuItemIds);
         if (itemsToProcess.length === 0) {
             return res.status(400).json({ message: 'Vui lòng chọn ít nhất một món để thanh toán!' });
         }
@@ -242,8 +200,8 @@ const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
         let grandTotal = 0;
         const processedMenuItemIds = [];
 
-        for (const groupItems of vendorGroups.values()) {
-            const result = processVendorGroup(groupItems, slotOpts);
+        for (const [_, groupItems] of vendorGroups.entries()) {
+            const result = await processVendorGroup(groupItems, slotOpts);
             if (result.error) {
                 return res.status(400).json({ message: result.error });
             }
@@ -254,31 +212,29 @@ const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
             groupEntries.push(result);
         }
 
-        const code = voucherCode?.trim();
-        const isWalletPayment = paymentMethod === 'wallet';
-        // Mỗi đơn của một quầy chiếm một chỗ trong khung giờ của ngày đã chọn.
-        const [usedSlots, voucher, user, admin] = await Promise.all([
-            slot.maxCapacity > 0 ? Order.countDocuments({
+        // Sức chứa khung giờ: mỗi đơn (mỗi quầy) chiếm 1 chỗ trong khung giờ của ngày đó
+        if (slot.maxCapacity > 0) {
+            const usedSlots = await Order.countDocuments({
                 pickupSlotId: slot._id,
                 pickupSlotStartAt,
                 status: { $nin: ['Cancelled', 'Rejected'] },
                 paymentStatus: { $ne: 'Failed' },
-            }) : 0,
-            code ? lookupUserVoucher({ code, userId }) : null,
-            isWalletPayment ? User.findById(userId) : null,
-            isWalletPayment ? User.findOne({ role: 'admin' }).select('_id') : null
-        ]);
-        if (slot.maxCapacity > 0 && usedSlots + vendorGroups.size > slot.maxCapacity) {
-            return res.status(400).json({
-                message: 'Khung giờ này đã đủ số đơn. Vui lòng chọn khung giờ khác.',
             });
+            if (usedSlots + vendorGroups.size > slot.maxCapacity) {
+                return res.status(400).json({
+                    message: 'Khung giờ này đã đủ số đơn. Vui lòng chọn khung giờ khác.',
+                });
+            }
         }
 
         const checkoutBatchId = vendorGroups.size > 1 ? crypto.randomUUID() : undefined;
         const createdOrders = [];
+        const vendorNames = {};
 
         let voucherApplied = null;
-        if (code) {
+        if (voucherCode?.trim()) {
+            const code = voucherCode.trim();
+            const voucher = await lookupUserVoucher({ code, userId });
             if (!voucher) {
                 return res.status(400).json({
                     message: 'Mã voucher không hợp lệ hoặc bạn không sở hữu mã này.',
@@ -297,8 +253,9 @@ const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
                 });
             }
 
-            const vResult = validateVoucherForOrder({
-                voucher,
+            const vResult = await validateVoucherForOrder({
+                code,
+                userId,
                 vendorId: voucherVendorId,
                 orderTotal: targetGroup.totalAmount,
             });
@@ -313,7 +270,8 @@ const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
         }
 
         // --- XỬ LÝ THANH TOÁN VÍ NỘI BỘ ---
-        if (isWalletPayment) {
+        if (paymentMethod === 'wallet') {
+            const user = await User.findById(userId);
             if (user.walletBalance < grandTotal) {
                 return res.status(400).json({ message: 'Số dư ví không đủ!' });
             }
@@ -351,8 +309,9 @@ const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
                     await markVoucherUsed(voucherApplied._id, newOrder._id);
                     voucherApplied = null;
                 }
+                vendorNames[String(group.vendorId)] = group.vendor?.name || 'Quầy căng tin';
 
-                const statusLog = logOrderStatus({
+                await logOrderStatus({
                     orderId: newOrder._id,
                     fromStatus: '',
                     toStatus: 'Pending',
@@ -360,17 +319,14 @@ const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
                     changedByRole: 'student',
                     note: 'Đặt đơn & thanh toán ví — chờ quầy duyệt'
                 });
-                const settlement = settleOrderPayment({
+                await settleOrderPayment({
                     orderId: newOrder._id,
                     studentUserId: userId,
                     vendorDocId: group.vendorId,
-                    vendorOwnerId: group.vendor.owner ?? null,
-                    adminId: admin?._id ?? null,
                     totalAmount: group.totalAmount,
                     paymentMethod: 'wallet'
                 });
-                await Promise.all([statusLog, settlement]);
-                const walletLog = logStudentWallet({
+                await logStudentWallet({
                     userId,
                     amount: -group.totalAmount,
                     balanceAfter: (runningBalance -= group.totalAmount),
@@ -379,13 +335,15 @@ const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
                     description: `Thanh toán đơn #${String(newOrder._id).slice(-6)}`
                 });
 
-                await Promise.all([walletLog, notifyVendorNewOrder(req, newOrder, user, group.vendor)]);
+                await notifyVendorNewOrder(req, newOrder, user);
                 createdOrders.push(newOrder);
             }
 
-            if (cart) await removeProcessedCartItems(cart, processedMenuItemIds);
+            await removeProcessedCartItems(cart, processedMenuItemIds);
 
-            const responseOrders = await orderResponse(createdOrders, responseView);
+            const populatedOrders = await Order.find({ _id: { $in: createdOrders.map((o) => o._id) } })
+                .populate('vendor', 'name')
+                .populate('items.menuItem', 'name price imageUrl');
 
             // Email mã nhận món được gửi khi chủ quầy XÁC NHẬN đơn (orderApprovalController.approveOrder)
 
@@ -393,9 +351,8 @@ const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
                 message: createdOrders.length > 1
                     ? `Đặt ${createdOrders.length} đơn tại ${createdOrders.length} quầy thành công!`
                     : 'Đặt đơn thành công!',
-                orders: responseOrders,
-                order: responseOrders[0],
-                walletBalance: user.walletBalance,
+                orders: populatedOrders,
+                order: populatedOrders[0],
                 checkoutBatchId
             });
         }
@@ -424,6 +381,7 @@ const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
                     idempotencyKey: idempotencyKey || undefined
                 });
                 await newOrder.save();
+                vendorNames[String(group.vendorId)] = group.vendor?.name || 'Quầy căng tin';
                 await logOrderStatus({
                     orderId: newOrder._id,
                     fromStatus: '',
@@ -435,16 +393,18 @@ const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
                 createdOrders.push(newOrder);
             }
 
-            if (cart) await removeProcessedCartItems(cart, processedMenuItemIds);
+            await removeProcessedCartItems(cart, processedMenuItemIds);
 
-            const responseOrders = await orderResponse(createdOrders, responseView);
+            const populatedOrders = await Order.find({ _id: { $in: createdOrders.map((o) => o._id) } })
+                .populate('vendor', 'name')
+                .populate('items.menuItem', 'name price imageUrl');
 
             return res.status(201).json({
                 message: createdOrders.length > 1
                     ? `Khởi tạo ${createdOrders.length} đơn PayOS`
                     : 'Khởi tạo đơn PayOS',
-                orders: responseOrders,
-                order: responseOrders[0],
+                orders: populatedOrders,
+                order: populatedOrders[0],
                 checkoutBatchId,
                 isPayOS: true
             });
@@ -481,14 +441,16 @@ const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
                 createdOrders.push(newOrder);
             }
 
-            if (cart) await removeProcessedCartItems(cart, processedMenuItemIds);
+            await removeProcessedCartItems(cart, processedMenuItemIds);
 
-            const responseOrders = await orderResponse(createdOrders, responseView);
+            const populatedOrders = await Order.find({ _id: { $in: createdOrders.map((o) => o._id) } })
+                .populate('vendor', 'name')
+                .populate('items.menuItem', 'name price imageUrl');
 
             return res.status(201).json({
                 message: 'Khởi tạo đơn VNPay',
-                orders: responseOrders,
-                order: responseOrders[0],
+                orders: populatedOrders,
+                order: populatedOrders[0],
                 checkoutBatchId,
                 isVNPay: true
             });
@@ -505,48 +467,40 @@ const createOrderCore = async (req, res, idempotencyKey, fromDraft) => {
 // Khoá chống tạo đơn trùng: request đang xử lý (trong tiến trình) + tra DB theo idempotencyKey
 const inFlightOrderKeys = new Set();
 
-const submitOrder = async (req, res, fromDraft) => {
+const createOrder = async (req, res) => {
     const raw = req.body?.idempotencyKey;
     const idempotencyKey = typeof raw === 'string' ? raw.trim().slice(0, 100) : '';
-    if (!idempotencyKey) return createOrderCore(req, res, '', fromDraft);
+    if (!idempotencyKey) return createOrderCore(req, res, '');
 
     const userId = String(req.user.id);
+    try {
+        const existing = await Order.find({ user: userId, idempotencyKey })
+            .populate('vendor', 'name')
+            .populate('items.menuItem', 'name price imageUrl');
+        if (existing.length) {
+            return res.status(200).json({
+                message: 'Đơn này đã được tạo trước đó (không tạo trùng).',
+                duplicate: true,
+                orders: existing,
+                order: existing[0],
+                checkoutBatchId: existing[0].checkoutBatchId,
+                isPayOS: existing[0].paymentMethod === 'payos'
+            });
+        }
+    } catch (error) {
+        return res.status(500).json({ message: 'Lỗi kiểm tra đơn trùng', error: error.message });
+    }
+
     const lockKey = `${userId}:${idempotencyKey}`;
     if (inFlightOrderKeys.has(lockKey)) {
         return res.status(409).json({ message: 'Đơn đang được xử lý, vui lòng đợi trong giây lát.' });
     }
     inFlightOrderKeys.add(lockKey);
     try {
-        const query = Order.find({ user: userId, idempotencyKey });
-        const compact = fromDraft || req.body?.responseView === 'checkout';
-        const existing = await (compact
-            ? query.select('totalPrice status paymentStatus approvalStatus checkoutBatchId paymentMethod').lean()
-            : query.populate('vendor', 'name').populate('items.menuItem', 'name price imageUrl'));
-        if (existing.length) {
-            const responseOrders = compact ? await orderResponse(existing, 'checkout') : existing;
-            return res.status(200).json({
-                message: 'Đơn này đã được tạo trước đó (không tạo trùng).',
-                duplicate: true,
-                orders: responseOrders,
-                order: responseOrders[0],
-                checkoutBatchId: existing[0].checkoutBatchId,
-                isPayOS: existing[0].paymentMethod === 'payos'
-            });
-        }
-        return await createOrderCore(req, res, idempotencyKey, fromDraft);
-    } catch (error) {
-        return res.status(500).json({ message: 'Lỗi kiểm tra đơn trùng', error: error.message });
+        return await createOrderCore(req, res, idempotencyKey);
     } finally {
         inFlightOrderKeys.delete(lockKey);
     }
-};
-
-const createOrder = (req, res) => submitOrder(req, res, false);
-const createOrderFromDraft = (req, res) => {
-    if (req.user.role !== 'student') {
-        return res.status(403).json({ message: 'Chỉ tài khoản sinh viên có thể đặt đơn từ SlotAI.' });
-    }
-    return submitOrder(req, res, true);
 };
 
 // 2. [PUT] Cập nhật trạng thái (Dùng cho Vendor)
@@ -619,10 +573,6 @@ const updateOrderStatus = async (req, res) => {
                 changedByRole: req.user.role,
                 note: 'Hoàn thành thủ công'
             });
-            if (req.body.responseView === 'status') {
-                const { _id, status, paymentStatus, updatedAt } = order;
-                return res.status(200).json({ message: 'Cập nhật thành công', order: { _id, status, paymentStatus, updatedAt } });
-            }
             const populated = await Order.findById(order._id)
                 .populate('user', 'name')
                 .populate('items.menuItem', 'name price imageUrl');
@@ -857,7 +807,7 @@ const cancelMyOrder = async (req, res) => {
             return res.status(403).json({ message: 'Chỉ sinh viên mới hủy đơn qua chức năng này' });
         }
 
-        const order = await Order.findById(req.params.id);
+        const order = await Order.findById(req.params.id).populate('vendor', 'name');
         if (!order) return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
         if (String(order.user) !== String(req.user.id)) {
             return res.status(403).json({ message: 'Không có quyền hủy đơn này' });
@@ -872,7 +822,7 @@ const cancelMyOrder = async (req, res) => {
             return res.status(400).json({ message: 'Đơn không thể hủy ở trạng thái hiện tại' });
         }
 
-        const { reason, expectedRefundAmount, responseView } = req.body || {};
+        const { reason } = req.body || {};
         const prev = order.status;
         let refundPercent = 0;
         let refundAmount = 0;
@@ -890,19 +840,10 @@ const cancelMyOrder = async (req, res) => {
         } else {
             message = 'Đã hủy đơn chưa thanh toán.';
         }
-        if (expectedRefundAmount !== undefined && expectedRefundAmount !== refundAmount) {
-            return res.status(409).json({ code: 'REFUND_QUOTE_CHANGED', message: 'Mức hoàn tiền đã thay đổi. Vui lòng xem lại trước khi hủy đơn.' });
-        }
-        const io = req.app.get('socketio');
 
         // Chiếm đơn nguyên tử: chỉ huỷ được nếu trạng thái chưa bị quầy đổi (duyệt/từ chối) cùng lúc
         const claimed = await Order.findOneAndUpdate(
-            {
-                _id: order._id,
-                user: req.user.id,
-                status: prev,
-                paymentStatus: order.$isDefault?.('paymentStatus') ? { $in: [order.paymentStatus, null] } : order.paymentStatus,
-            },
+            { _id: order._id, user: req.user.id, status: prev },
             {
                 $set: {
                     status: 'Cancelled',
@@ -914,34 +855,29 @@ const cancelMyOrder = async (req, res) => {
                     refundStatus: refundAmount > 0 ? 'PROCESSING' : 'NOT_REQUIRED',
                 },
             },
-            { returnDocument: 'after' }
+            { new: true }
         );
         if (!claimed) {
             return res.status(409).json({ message: 'Trạng thái đơn vừa thay đổi (quầy đã xử lý). Vui lòng tải lại.' });
         }
-        const vendorRequest = io || refundAmount > 0 ? Vendor.findById(order.vendor).select('owner').exec() : null;
-        let walletBalance;
+        order.status = 'Cancelled';
+
         if (evaluation && refundAmount > 0) {
-            const vendor = await vendorRequest;
-            const refunded = await reverseOrderPayment(claimed, {
+            await reverseOrderPayment(order, {
                 refundAmount,
-                vendorOwnerId: vendor?.owner ?? null,
                 description: `Hoàn ${refundPercent}% (${refundAmount.toLocaleString('vi-VN')}đ) đơn #${String(order._id).slice(-6)}`,
             });
-            walletBalance = refunded.walletBalance;
-            const fields = {
-                paymentStatus: refundPercent >= 100 ? 'Refunded' : 'PartialRefunded',
-                refundStatus: 'SUCCESS',
-                refundMethod: 'WALLET',
-                refundedAt: new Date(),
-            };
             await Order.updateOne({ _id: order._id }, {
-                $set: fields,
+                $set: {
+                    paymentStatus: refundPercent >= 100 ? 'Refunded' : 'PartialRefunded',
+                    refundStatus: 'SUCCESS',
+                    refundMethod: 'WALLET',
+                    refundedAt: new Date(),
+                },
             });
-            Object.assign(claimed, fields);
         }
 
-        const statusLog = logOrderStatus({
+        await logOrderStatus({
             orderId: order._id,
             fromStatus: prev,
             toStatus: 'Cancelled',
@@ -950,27 +886,29 @@ const cancelMyOrder = async (req, res) => {
             note: `Sinh viên hủy — hoàn ${refundPercent}%`,
         });
 
-        const responseOrder = responseView === 'status'
-            ? Object.fromEntries(['_id', 'status', 'paymentStatus', 'cancelledBy', 'cancelledAt', 'cancelReason',
-                'refundPercent', 'refundAmount', 'refundStatus', 'refundMethod', 'refundedAt'].map((field) => [field, claimed[field]]))
-            : Order.populate(claimed, ORDER_RESPONSE_POPULATE);
-        const [updated, vendor] = await Promise.all([responseOrder, vendorRequest, statusLog]);
-        if (io && vendor?.owner) {
-            io.emit(`notification_${vendor.owner}`, {
-                title: 'Khách hủy đơn',
-                message: `Đơn #${String(order._id).slice(-6)} đã bị hủy${refundAmount ? ` - hoàn ${refundPercent}%` : ' - không hoàn tiền'}.`,
-                type: 'ORDER_CANCELLED',
-                orderId: order._id,
-            });
+        const vendor = await Vendor.findById(order.vendor);
+        if (vendor?.owner) {
+            const io = req.app.get('socketio');
+            if (io) {
+                io.emit(`notification_${vendor.owner}`, {
+                    title: 'Khách hủy đơn',
+                    message: `Đơn #${String(order._id).slice(-6)} đã bị hủy${refundAmount ? ` — hoàn ${refundPercent}%` : ' — không hoàn tiền'}.`,
+                    type: 'ORDER_CANCELLED',
+                    orderId: order._id,
+                });
+            }
         }
+
+        const populated = await Order.findById(order._id)
+            .populate('vendor', 'name')
+            .populate('items.menuItem', 'name price imageUrl');
 
         return res.json({
             message,
             refundPercent,
             refundAmount,
             forfeitAmount: order.totalPrice - refundAmount,
-            order: updated,
-            walletBalance,
+            order: populated,
         });
     } catch (error) {
         return res.status(500).json({ message: 'Lỗi hủy đơn', error: error.message });
@@ -979,7 +917,6 @@ const cancelMyOrder = async (req, res) => {
 
 module.exports = {
     createOrder,
-    createOrderFromDraft,
     getMyOrders,
     updateOrderStatus,
     verifyVendorPickup,

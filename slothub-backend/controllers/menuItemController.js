@@ -42,28 +42,25 @@ const compareForDisplay = (a, b) => {
 
 const getAllMenuItems = async (req, res) => {
     try {
-        const menuQuery = MenuItem.find({}).populate('vendor', VENDOR_FIELDS);
-        if (req.query.view === 'catalog') menuQuery.select('-reviews');
-        const [menu, bestsellers, slot] = await Promise.all([
-            menuQuery,
-            getBestsellerRanking(),
-            req.query.slotId ? TimeSlot.findById(req.query.slotId) : null,
-        ]);
-        const slotOpts = slot && slot.isActive !== false
-            ? { slotStart: slot.startTime, slotEnd: slot.endTime }
-            : {};
-        const now = new Date();
-        const statuses = new Map();
-        const result = menu.map((item) => {
-            const vendorId = String(item.vendor?._id || '');
-            if (!statuses.has(vendorId)) {
-                const statusNow = getVendorStatus(item.vendor);
-                statuses.set(vendorId, {
-                    statusNow,
-                    statusInSlot: slotOpts.slotStart ? getVendorStatus(item.vendor, slotOpts) : statusNow
-                });
+        let slotOpts = {};
+        if (req.query.slotId) {
+            const slot = await TimeSlot.findById(req.query.slotId);
+            if (slot?.isActive !== false) {
+                slotOpts = { slotStart: slot.startTime, slotEnd: slot.endTime };
             }
-            const { statusNow, statusInSlot } = statuses.get(vendorId);
+        }
+
+        const [menu, bestsellers] = await Promise.all([
+            // Trả cả món chủ quầy đã tắt (isAvailable=false) → FE vẫn hiện, gắn nhãn "Tạm hết món", không cho đặt
+            MenuItem.find({}).populate('vendor', VENDOR_FIELDS),
+            getBestsellerRanking(),
+        ]);
+        const now = new Date();
+        const result = menu.map((item) => {
+            const statusNow = getVendorStatus(item.vendor);
+            const statusInSlot = slotOpts.slotStart
+                ? getVendorStatus(item.vendor, slotOpts)
+                : statusNow;
             return {
                 ...withPricing(item, now),
                 vendorIsOpen: statusInSlot.isOpen,

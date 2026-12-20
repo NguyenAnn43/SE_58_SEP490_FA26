@@ -1,21 +1,38 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Receipt, Minus, Plus, Trash2, Wallet, QrCode, Loader2, CheckCircle2, AlertTriangle, Clock, Star, Flame, Info } from 'lucide-react';
 import { isSlotPastForToday } from '../utils/vendorHours';
 
 const vnd = (n) => `${Number(n || 0).toLocaleString('vi-VN')}đ`;
 const PAYMENT_ICONS = { wallet: Wallet, payos: QrCode };
 
+/** Lấy phần dữ liệu đơn cần gửi lên server (server tự tính giá/tổng) */
+export const draftInputOf = (draft) => ({
+  items: (draft?.items || []).map((i) => ({ _id: String(i._id), quantity: i.quantity })),
+  pickupSlot: draft?.pickupSlot ? String(draft.pickupSlot) : null,
+  pickupDate: draft?.pickupDate || 'today',
+  paymentMethod: draft?.paymentMethod || null,
+  note: draft?.note || '',
+});
+
 /**
  * Bản xem trước đơn hàng trong chatbot: món, số lượng, đơn giá, thành tiền, calo, đánh giá,
  * khung giờ nhận, phương thức thanh toán. Mọi số liệu do server tính lại (POST /chat/draft).
  */
-const ChatOrderPanel = ({
-  draft, onChange, onQuantityChange, onNoteChange, onConfirm, onCancel, onShowDetail,
-  onRetrySync, placing, editingDisabled, error, syncError, syncing,
-}) => {
+const ChatOrderPanel = ({ draft, onChange, onConfirm, onCancel, onShowDetail, placing, error, syncing }) => {
+  const [note, setNote] = useState(draft.note || '');
+  useEffect(() => setNote(draft.note || ''), [draft.note]);
+
+  const input = draftInputOf(draft);
+  const update = (patch) => onChange({ ...input, ...patch });
+  const changeQty = (id, delta) => update({
+    items: input.items
+      .map((i) => (i._id === String(id) ? { ...i, quantity: i.quantity + delta } : i))
+      .filter((i) => i.quantity > 0),
+  });
+
   const slots = (draft.slots || []).map((s) => ({ ...s, _id: String(s._id) }));
   const visibleSlots = draft.pickupDate === 'today' ? slots.filter((s) => !isSlotPastForToday(s)) : slots;
-  const canConfirm = draft.ready && !editingDisabled && !syncing;
+  const canConfirm = draft.ready && !placing && !syncing;
 
   return (
     <div className="bg-white border-2 border-orange-200 rounded-2xl p-3 shadow-sm flex flex-col gap-3">
@@ -34,11 +51,11 @@ const ChatOrderPanel = ({
                 <p className="text-[11px] text-gray-500 truncate">{i.vendor?.name} · {vnd(i.price)}/phần</p>
               </button>
               <div className="flex items-center gap-0.5 bg-gray-50 border border-gray-100 rounded-lg p-0.5 shrink-0">
-                <button type="button" onClick={() => onQuantityChange(i, -1)} disabled={editingDisabled} aria-label="Giảm" className="w-6 h-6 flex items-center justify-center rounded text-gray-600 hover:bg-white hover:text-[#F27124]">
+                <button type="button" onClick={() => changeQty(i._id, -1)} disabled={placing} aria-label="Giảm" className="w-6 h-6 flex items-center justify-center rounded text-gray-600 hover:bg-white hover:text-[#F27124]">
                   {i.quantity === 1 ? <Trash2 size={12} /> : <Minus size={12} />}
                 </button>
                 <span className="w-6 text-center text-sm font-black">{i.quantity}</span>
-                <button type="button" onClick={() => onQuantityChange(i, 1)} disabled={editingDisabled} aria-label="Tăng" className="w-6 h-6 flex items-center justify-center rounded text-gray-600 hover:bg-white hover:text-[#F27124]">
+                <button type="button" onClick={() => changeQty(i._id, 1)} disabled={placing} aria-label="Tăng" className="w-6 h-6 flex items-center justify-center rounded text-gray-600 hover:bg-white hover:text-[#F27124]">
                   <Plus size={12} />
                 </button>
               </div>
@@ -96,8 +113,8 @@ const ChatOrderPanel = ({
             <button
               key={val}
               type="button"
-              disabled={editingDisabled}
-              onClick={() => onChange({ pickupDate: val })}
+              disabled={placing}
+              onClick={() => update({ pickupDate: val })}
               className={`text-xs font-bold px-3 py-1 rounded-lg border ${draft.pickupDate === val ? 'bg-[#F27124] text-white border-[#F27124]' : 'border-gray-200 text-gray-600'}`}
             >
               {label}
@@ -106,8 +123,8 @@ const ChatOrderPanel = ({
         </div>
         <select
           value={draft.pickupSlot ? String(draft.pickupSlot) : ''}
-          disabled={editingDisabled}
-          onChange={(e) => onChange({ pickupSlot: e.target.value || null })}
+          disabled={placing}
+          onChange={(e) => update({ pickupSlot: e.target.value || null })}
           className="w-full text-sm font-bold border border-gray-200 rounded-lg px-2 py-1.5 bg-white focus:border-[#F27124] outline-none"
         >
           <option value="">— Chọn khung giờ —</option>
@@ -128,8 +145,8 @@ const ChatOrderPanel = ({
               <button
                 key={p.id}
                 type="button"
-                disabled={editingDisabled}
-                onClick={() => onChange({ paymentMethod: p.id })}
+                disabled={placing}
+                onClick={() => update({ paymentMethod: p.id })}
                 className={`flex-1 flex items-center justify-center gap-1 text-xs font-bold px-2 py-1.5 rounded-lg border ${active ? 'bg-orange-50 border-[#F27124] text-[#F27124]' : 'border-gray-200 text-gray-600'}`}
               >
                 <Icon size={13} /> {p.label}
@@ -147,10 +164,11 @@ const ChatOrderPanel = ({
 
       <input
         type="text"
-        value={draft.note || ''}
+        value={note}
         maxLength={200}
-        disabled={editingDisabled}
-        onChange={(e) => onNoteChange(e.target.value)}
+        disabled={placing}
+        onChange={(e) => setNote(e.target.value)}
+        onBlur={() => note !== (draft.note || '') && update({ note })}
         placeholder="Ghi chú cho quầy (tuỳ chọn)"
         className="text-xs border border-gray-200 rounded-lg px-2 py-1.5 outline-none focus:border-[#F27124]"
       />
@@ -168,18 +186,12 @@ const ChatOrderPanel = ({
         </div>
       )}
       {error && <p className="text-[11px] font-bold text-red-500">{error}</p>}
-      {syncError && (
-        <p role="status" className="text-[11px] font-bold text-red-500">
-          {syncError}{' '}
-          <button type="button" onClick={onRetrySync} disabled={editingDisabled} className="underline">Kiểm tra lại</button>
-        </p>
-      )}
 
       <div className="flex justify-end gap-1.5 pt-2 border-t border-gray-100">
         <button
           type="button"
           onClick={onCancel}
-          disabled={editingDisabled}
+          disabled={placing}
           className="text-xs font-bold text-gray-500 px-3 py-2 rounded-lg hover:bg-gray-100"
         >
           Huỷ đơn

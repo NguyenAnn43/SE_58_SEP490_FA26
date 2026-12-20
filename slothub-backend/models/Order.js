@@ -99,6 +99,4 @@ const orderSchema = new mongoose.Schema({
 
 }, { timestamps: true });
 
-orderSchema.index({ pickupSlotId: 1, pickupSlotStartAt: 1 });
-
 module.exports = mongoose.model('Order', orderSchema);

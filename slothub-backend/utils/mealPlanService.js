@@ -368,20 +368,10 @@ const generateDueMeals = async ({ now = new Date(), req = null } = {}) => {
         meals: { $elemMatch: { status: 'SCHEDULED', date: { $lte: today } } },
     });
     const result = { ordered: 0, moved: 0, skipped: 0 };
-    if (!subs.length) return result;
-
-    const [vendors, menuItems] = await Promise.all([
-        Vendor.find({ _id: { $in: [...new Set(subs.map((sub) => String(sub.vendor)))] } }),
-        MenuItem.find({ _id: { $in: [...new Set(subs.map((sub) => String(sub.menuItem)))] } })
-            .select('isAvailable calories'),
-    ]);
-    const vendorById = new Map(vendors.map((vendor) => [String(vendor._id), vendor]));
-    const itemById = new Map(menuItems.map((item) => [String(item._id), item]));
 
     for (const sub of subs) {
         try {
-            const vendor = vendorById.get(String(sub.vendor));
-            const menuItem = itemById.get(String(sub.menuItem));
+            const [vendor, menuItem] = await Promise.all([Vendor.findById(sub.vendor), MenuItem.findById(sub.menuItem)]);
             const due = sub.meals.filter((m) => m.status === 'SCHEDULED' && m.date <= today).sort((a, b) => a.date.localeCompare(b.date));
             const toCredit = [];
             const notices = [];
@@ -435,7 +425,7 @@ const generateDueMeals = async ({ now = new Date(), req = null } = {}) => {
                     title: 'Bữa gói hôm nay',
                     message: `Đơn #${String(c.orderId).slice(-6)} tự tạo từ ${sub.planName}: 1 × ${sub.menuItemName} · nhận ${sub.slotStart} – ${sub.slotEnd} hôm nay (${fmtDate(R.vnDateKey(now))}). Đã trả trước — làm xong thì bấm "Hoàn thành & gửi mã" ở tab Gói ăn để gửi mã cho sinh viên.`,
                     orderId: c.orderId,
-                }, vendor);
+                });
             }
         } catch (err) {
             console.error('[mealPlan] tạo đơn lỗi', String(sub._id), err.message);

@@ -10,27 +10,27 @@ const PLATFORM_FEE_RATE = 0.05;
  * - 95% → ví chủ quầy (có thể rút qua lệnh admin duyệt)
  * - 5%  → ví admin (quỹ nền tảng / tiền thực tế hệ thống giữ)
  */
-const settleOrderPayment = async ({ orderId, studentUserId, vendorDocId, vendorOwnerId, adminId, totalAmount, paymentMethod = 'wallet' }) => {
+const settleOrderPayment = async ({ orderId, studentUserId, vendorDocId, totalAmount, paymentMethod = 'wallet' }) => {
     const vendorShare = Math.round(totalAmount * (1 - PLATFORM_FEE_RATE));
     const platformShare = totalAmount - vendorShare;
 
-    const ownerId = vendorOwnerId === undefined ? (await Vendor.findById(vendorDocId))?.owner : vendorOwnerId;
-    if (ownerId) {
-        await User.findByIdAndUpdate(ownerId, {
+    const vendor = await Vendor.findById(vendorDocId);
+    if (vendor?.owner) {
+        await User.findByIdAndUpdate(vendor.owner, {
             $inc: { walletBalance: vendorShare }
         });
     }
 
-    const platformUserId = adminId === undefined ? (await User.findOne({ role: 'admin' }))?._id : adminId;
-    if (platformUserId && platformShare > 0) {
-        await User.findByIdAndUpdate(platformUserId, {
+    const admin = await User.findOne({ role: 'admin' });
+    if (admin && platformShare > 0) {
+        await User.findByIdAndUpdate(admin._id, {
             $inc: { walletBalance: platformShare }
         });
     }
 
     const orderRef = String(orderId).slice(-6);
 
-    const transactions = [{
+    const paymentTx = await Transaction.create({
         orderId,
         userId: studentUserId,
         vendorId: vendorDocId,
@@ -39,11 +39,11 @@ const settleOrderPayment = async ({ orderId, studentUserId, vendorDocId, vendorO
         status: 'SUCCESS',
         paymentMethod: paymentMethod === 'vnpay' ? 'VNPAY' : 'WALLET',
         description: `Thanh toán đơn hàng #${orderRef}`
-    }];
-    if (platformUserId && platformShare > 0) {
-        transactions.push({
+    });
+    if (admin && platformShare > 0) {
+        await Transaction.create({
             orderId,
-            userId: platformUserId,
+            userId: admin._id,
             vendorId: vendorDocId,
             amount: platformShare,
             type: 'PLATFORM_FEE',
@@ -51,7 +51,6 @@ const settleOrderPayment = async ({ orderId, studentUserId, vendorDocId, vendorO
             description: `Phí sàn 5% đơn #${orderRef}`
         });
     }
-    await Transaction.insertMany(transactions);
 };
 
 /**
@@ -70,20 +69,11 @@ const reverseOrderPayment = async (order, options = {}) => {
     const refundVendor = Math.round(vendorShare * ratio);
     const refundPlatform = refundAmount - refundVendor;
 
-    const [student, vendorOwnerId, adminId] = await Promise.all([
-        User.findById(order.user),
-        refundVendor > 0
-            ? options.vendorOwnerId === undefined
-                ? Vendor.findById(order.vendor).select('owner').then((vendor) => vendor?.owner)
-                : options.vendorOwnerId
-            : null,
-        refundPlatform > 0 ? User.findOne({ role: 'admin' }).select('_id').then((admin) => admin?._id) : null
-    ]);
-    let walletLog;
+    const student = await User.findById(order.user);
     if (student) {
         student.walletBalance += refundAmount;
         await student.save();
-        walletLog = logStudentWallet({
+        await logStudentWallet({
             userId: order.user,
             amount: refundAmount,
             balanceAfter: student.walletBalance,
@@ -94,19 +84,21 @@ const reverseOrderPayment = async (order, options = {}) => {
         });
     }
 
-    if (vendorOwnerId) {
-        await User.findByIdAndUpdate(vendorOwnerId, {
+    const vendor = await Vendor.findById(order.vendor);
+    if (vendor?.owner && refundVendor > 0) {
+        await User.findByIdAndUpdate(vendor.owner, {
             $inc: { walletBalance: -refundVendor }
         });
     }
 
-    if (adminId) {
-        await User.findByIdAndUpdate(adminId, {
+    const admin = await User.findOne({ role: 'admin' });
+    if (admin && refundPlatform > 0) {
+        await User.findByIdAndUpdate(admin._id, {
             $inc: { walletBalance: -refundPlatform }
         });
     }
 
-    const refundTransaction = Transaction.create({
+    await Transaction.create({
         orderId: order._id,
         userId: order.user,
         vendorId: order.vendor,
@@ -117,8 +109,7 @@ const reverseOrderPayment = async (order, options = {}) => {
             || `Hoàn tiền đơn #${String(order._id).slice(-6)}`
     });
 
-    await Promise.all([refundTransaction, walletLog]);
-    return { refundAmount, refundVendor, refundPlatform, walletBalance: student?.walletBalance };
+    return { refundAmount, refundVendor, refundPlatform };
 };
 
 module.exports = { settleOrderPayment, reverseOrderPayment, PLATFORM_FEE_RATE };

@@ -55,7 +55,7 @@ const getBatchOrders = async (order) => {
 
             paymentStatus: { $ne: 'Paid' }
 
-        }).populate('user', 'name email').populate('vendor', 'name owner');
+        }).populate('user').populate('vendor', 'name').populate('items.menuItem', 'name price');
 
     }
 
@@ -68,11 +68,14 @@ const getBatchOrders = async (order) => {
 const finalizePaidOrders = async (req, orders, transactionId) => {
 
     const paidOrders = [];
-    const pendingOrders = orders.filter((order) => order.paymentStatus !== 'Paid');
-    if (!pendingOrders.length) return paidOrders;
-    const admin = await User.findOne({ role: 'admin' }).select('_id');
 
-    for (const order of pendingOrders) {
+    const vendorNames = {};
+
+
+
+    for (const order of orders) {
+
+        if (order.paymentStatus === 'Paid') continue;
 
 
 
@@ -115,8 +118,6 @@ const finalizePaidOrders = async (req, orders, transactionId) => {
             studentUserId: order.user._id || order.user,
 
             vendorDocId: order.vendor._id || order.vendor,
-            vendorOwnerId: order.vendor.owner ?? null,
-            adminId: admin?._id ?? null,
 
             totalAmount: order.totalPrice,
 
@@ -130,7 +131,13 @@ const finalizePaidOrders = async (req, orders, transactionId) => {
 
 
 
-        await notifyVendorNewOrder(req, order, order.user, order.vendor);
+        await notifyVendorNewOrder(req, order, order.user);
+
+
+
+        const vid = String(order.vendor?._id || order.vendor);
+
+        vendorNames[vid] = order.vendor?.name || 'Quầy căng tin';
 
         paidOrders.push(order);
 
@@ -325,7 +332,7 @@ const payosWebhook = async (req, res) => {
 
             const orderCode = webhookData.data.orderCode;
 
-            const order = await Order.findOne({ orderCode }).populate('user', 'name email').populate('vendor', 'name owner');
+            const order = await Order.findOne({ orderCode }).populate('user').populate('vendor', 'name');
 
 
 
@@ -463,7 +470,7 @@ const verifyPaymentReturn = async (req, res) => {
 
         if (orderCode) {
             const orderCodeNum = Number(orderCode);
-            const primaryOrder = await Order.findOne({ orderCode: orderCodeNum }).populate('user', 'name email').populate('vendor', 'name owner');
+            const primaryOrder = await Order.findOne({ orderCode: orderCodeNum }).populate('user').populate('vendor', 'name');
 
             if (primaryOrder && primaryOrder.paymentStatus !== 'Paid') {
                 if (primaryOrder.paymentMethod === 'payos') {
