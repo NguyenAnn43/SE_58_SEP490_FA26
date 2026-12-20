@@ -62,6 +62,22 @@ describe('Tin nhắn sinh viên ↔ quầy, quầy ↔ admin', () => {
     expect(list.body.conversations.some((c) => String(c._id) === id)).toBe(true);
     expect((await call(msg.sendMessage, { user: admin, params: { id }, body: { body: 'Đã nhận' } })).statusCode).toBe(201);
   });
+  test('Vendor and admin see the latest 200 messages in chronological order', async () => {
+    const admin = await makeUser('admin');
+    const { owner, vendor } = await makeVendor();
+    const start = await call(msg.startConversation, {
+      user: admin, body: { type: 'VENDOR_ADMIN', vendorId: String(vendor._id) },
+    });
+    const id = String(start.body.conversation._id);
+    await Message.insertMany(Array.from({ length: 202 }, (_, i) => ({
+      conversation: id, sender: owner._id, body: String(i), createdAt: new Date(1000 + i),
+    })));
+    for (const user of [owner, admin]) {
+      const result = await call(msg.getMessages, { user, params: { id } });
+      expect(result.body.messages.map(m => m.body)).toEqual(Array.from({ length: 200 }, (_, i) => String(i + 2)));
+    }
+  });
+
   test('MSG-05 Tin nhắn rỗng → không gửi', async () => {
     const sv = await makeUser('student');
     const { vendor } = await makeVendor();
