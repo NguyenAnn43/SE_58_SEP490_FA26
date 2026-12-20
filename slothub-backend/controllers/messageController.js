@@ -3,6 +3,7 @@ const Message = require('../models/Message');
 const Vendor = require('../models/Vendor');
 const User = require('../models/User');
 const Order = require('../models/Order');
+const { Types } = require('mongoose');
 const { notifyAdmin } = require('../utils/adminNotify');
 
 const isVendorRole = (role) => ['vendor', 'vendor_owner'].includes(role);
@@ -158,14 +159,6 @@ const postSystemMessage = async (req, conversation, actor, text, extraRecipients
     return message;
 };
 
-const countUnread = async (conversationId, userId) => {
-    return Message.countDocuments({
-        conversation: conversationId,
-        sender: { $ne: userId },
-        readBy: { $ne: userId }
-    });
-};
-
 // [GET] Danh sách hội thoại
 const getMyConversations = async (req, res) => {
     try {
@@ -189,20 +182,27 @@ const getMyConversations = async (req, res) => {
             return res.status(403).json({ message: 'Không có quyền truy cập tin nhắn' });
         }
 
-        const conversations = await Conversation.find(filter)
-            .populate('vendor', 'name imageUrl')
-            .populate('student', 'name email avatar')
-            .populate('vendorOwner', 'name email')
-            .sort({ lastMessageAt: -1 });
+        const summaryOnly = req.query?.summary === 'unread';
+        const query = Conversation.find(filter);
+        const conversations = await (summaryOnly
+            ? query.select('_id').lean()
+            : query.populate('vendor', 'name imageUrl')
+                .populate('student', 'name email avatar')
+                .populate('vendorOwner', 'name email')
+                .sort({ lastMessageAt: -1 }));
 
-        const result = await Promise.all(
-            conversations.map(async (c) => {
-                const unreadCount = await countUnread(c._id, userId);
-                return formatConversation({ ...c.toObject(), unreadCount }, user);
-            })
-        );
+        const viewerId = new Types.ObjectId(userId);
+        const counts = conversations.length ? await Message.aggregate([
+            { $match: { conversation: { $in: conversations.map((c) => c._id) }, sender: { $ne: viewerId }, readBy: { $ne: viewerId } } },
+            { $group: { _id: summaryOnly ? null : '$conversation', count: { $sum: 1 } } }
+        ]) : [];
+        const totalUnread = counts.reduce((sum, row) => sum + row.count, 0);
+        if (summaryOnly) return res.status(200).json({ totalUnread });
 
-        const totalUnread = result.reduce((s, c) => s + c.unreadCount, 0);
+        const unreadByConversation = new Map(counts.map((row) => [String(row._id), row.count]));
+        const result = conversations.map((c) => formatConversation({
+            ...c.toObject(), unreadCount: unreadByConversation.get(String(c._id)) || 0
+        }, user));
         res.status(200).json({ conversations: result, totalUnread });
     } catch (error) {
         res.status(500).json({ message: 'Lỗi lấy hội thoại', error: error.message });

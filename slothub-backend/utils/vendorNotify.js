@@ -23,16 +23,17 @@ const buildNewOrderSpeakText = (order, student, vendor) => {
     return `Chú ý! Quầy ${stallName} có đơn mới từ ${who}. ${itemLine}${amountLine}. Nhận lúc ${slot}.`;
 };
 
-const notifyVendorNewOrder = async (req, order, student) => {
+// Truyền quầy đã tải nếu order là document đầy đủ vừa được lưu trong luồng đặt món.
+const notifyVendorNewOrder = async (req, order, student, knownVendor) => {
     try {
-        const freshOrder = order?._id
+        const freshOrder = !knownVendor && order?._id
             ? await Order.findById(order._id)
                 .select('items totalPrice discountAmount pickupSlot vendor')
                 .lean()
             : null;
         const orderData = freshOrder || (typeof order?.toObject === 'function' ? order.toObject() : order);
 
-        const vendor = await Vendor.findById(orderData.vendor || order.vendor);
+        const vendor = knownVendor || await Vendor.findById(orderData.vendor || order.vendor);
         if (!vendor?.owner) return null;
 
         const ref = String(orderData._id || order._id).slice(-6);
@@ -183,9 +184,9 @@ const notifyVendorPayoutRejected = async (req, transaction, vendorUser) => {
  * Thông báo cho chủ quầy về GÓI ĂN (mua / xếp ngày / dời / huỷ / bữa hôm nay).
  * sub: MealPlanSubscription — có sẵn vendor, vendorName. Không ném lỗi.
  */
-const notifyVendorMealPlan = async (req, sub, { title, message, orderId = null }) => {
+const notifyVendorMealPlan = async (req, sub, { title, message, orderId = null }, knownVendor) => {
     try {
-        const vendor = await Vendor.findById(sub.vendor).select('owner name');
+        const vendor = knownVendor || await Vendor.findById(sub.vendor).select('owner name');
         if (!vendor?.owner) return null;
         const noti = await Notification.create({
             audience: 'vendor',

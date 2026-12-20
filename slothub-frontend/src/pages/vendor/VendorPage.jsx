@@ -1,8 +1,8 @@
-import React, { useState, useContext, useEffect, useRef } from 'react';
+import React, { lazy, Suspense, useState, useContext, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import { PortalThemeProvider, usePortalTheme } from '../../context/PortalThemeContext';
-import api from '../../api/axios';
+import { getShared } from '../../api/axios';
 import {
   LayoutDashboard, ShoppingBag, UtensilsCrossed, Wallet,
   Settings, LogOut, Bell, ExternalLink, Zap, MessageSquare, ScanLine, Gift, Menu, X, BarChart3, Package } from 'lucide-react';
@@ -15,12 +15,14 @@ import VendorOrders from './subpages/VendorOrders';
 import VendorWallet from './subpages/VendorWallet';
 import VendorSettings from './subpages/VendorSettings';
 import VendorNotifications from './subpages/VendorNotifications';
-import VendorQrPickup from './subpages/VendorQrPickup';
 import VendorForum from './subpages/VendorForum';
 import BrandLogo from '../../components/BrandLogo';
 import MessagingCenter from '../../components/messaging/MessagingCenter';
 import PortalThemeToggle from '../../components/PortalThemeToggle';
 import { connectUserSocket } from '../../utils/socket';
+import { startVisiblePolling } from '../../utils/visiblePolling';
+
+const VendorQrPickup = lazy(() => import('./subpages/VendorQrPickup'));
 
 const VendorPageContent = () => {
   const { user, logout } = useContext(AuthContext);
@@ -40,6 +42,11 @@ const VendorPageContent = () => {
   const announcedOrders = useRef(new Set());
   const myVendorIdRef = useRef(null);
   const toastTimer = useRef(null);
+  const userId = user?._id || user?.id;
+  const isVendor = user?.role === 'vendor' || user?.role === 'vendor_owner';
+  const notificationsTab = ['dashboard', 'notifications', 'wallet'].includes(activeTab) ? activeTab : null;
+  const isForumTab = activeTab === 'forum';
+  const isMessagesTab = activeTab === 'messages';
 
   useEffect(() => {
     if (user && user.role !== 'vendor' && user.role !== 'vendor_owner') {
@@ -53,61 +60,51 @@ const VendorPageContent = () => {
   }, []);
 
   useEffect(() => {
+    if (!isVendor || !userId) return undefined;
     const fetchUnread = async () => {
       try {
-        if (user?.role === 'vendor' || user?.role === 'vendor_owner') {
-          const res = await api.get('/vendor/notifications');
-          setUnreadCount(res.data.unreadCount || 0);
-          setPayoutUnread(res.data.payoutUnreadCount || 0);
-        }
+        const res = await getShared(notificationsTab ? '/vendor/notifications' : '/vendor/notifications?summary=unread');
+        setUnreadCount(res.data.unreadCount || 0);
+        setPayoutUnread(res.data.payoutUnreadCount || 0);
       } catch (e) {
         console.error('Lỗi check thông báo quầy:', e);
       }
     };
-    fetchUnread();
-    const t = setInterval(fetchUnread, 30000);
-    return () => clearInterval(t);
-  }, [user, activeTab]);
+    return startVisiblePolling(fetchUnread);
+  }, [userId, isVendor, notificationsTab]);
 
   useEffect(() => {
+    if (!isVendor || !userId) return undefined;
     const fetchForumSummary = async () => {
       try {
-        if (user?.role === 'vendor' || user?.role === 'vendor_owner') {
-          const res = await api.get('/forum/vendor/summary');
-          setForumEligible(res.data.eligibleCount || 0);
-        }
+        const res = await getShared('/forum/vendor/summary');
+        setForumEligible(res.data.eligibleCount || 0);
       } catch (e) {
         console.error(e);
       }
     };
-    fetchForumSummary();
-    const t = setInterval(fetchForumSummary, 30000);
-    return () => clearInterval(t);
-  }, [user, activeTab]);
+    return startVisiblePolling(fetchForumSummary);
+  }, [userId, isVendor, isForumTab]);
 
   useEffect(() => {
+    if (!isVendor || !userId || isMessagesTab) return undefined;
     const fetchMsgUnread = async () => {
       try {
-        if (user?.role === 'vendor' || user?.role === 'vendor_owner') {
-          const res = await api.get('/messages/conversations');
-          setMsgUnread(res.data.totalUnread || 0);
-        }
+        const res = await getShared('/messages/conversations?summary=unread');
+        setMsgUnread(res.data.totalUnread || 0);
       } catch (e) {
         console.error(e);
       }
     };
-    fetchMsgUnread();
-    const t = setInterval(fetchMsgUnread, 30000);
-    return () => clearInterval(t);
-  }, [user, activeTab]);
+    return startVisiblePolling(fetchMsgUnread);
+  }, [userId, isVendor, isMessagesTab]);
 
   // Realtime: tiếng chuông + cập nhật badge khi có đơn mới
   useEffect(() => {
-    const isVendor = user?.role === 'vendor' || user?.role === 'vendor_owner';
-    if (!isVendor || !user?._id) return undefined;
+    if (!isVendor || !userId) return undefined;
 
-    const userId = String(user._id || user.id);
     const socket = connectUserSocket(userId);
+    let active = true;
     let vendorChannel = null;
 
     const announceNewOrder = (payload = {}) => {
@@ -189,8 +186,9 @@ const VendorPageContent = () => {
 
     socket.on(`vendor_notification_${userId}`, onVendorNotification);
 
-    api.get('/vendor/my-store')
+    getShared('/vendor/my-store')
       .then((res) => {
+        if (!active) return;
         const vendorId = res.data?.vendor?._id;
         if (!vendorId) return;
         myVendorIdRef.current = vendorId;
@@ -200,11 +198,12 @@ const VendorPageContent = () => {
       .catch(() => {});
 
     return () => {
+      active = false;
       socket.off(`vendor_notification_${userId}`, onVendorNotification);
       if (vendorChannel) socket.off(vendorChannel, onNewOrderEvent);
       if (toastTimer.current) window.clearTimeout(toastTimer.current);
     };
-  }, [user?._id, user?.id, user?.role]);
+  }, [userId, isVendor]);
 
   const menuItems = [
     { id: 'dashboard', label: 'Tổng quan Quầy', icon: <LayoutDashboard size={20} /> },
@@ -428,14 +427,18 @@ const VendorPageContent = () => {
             {activeTab === 'orders' && (
               <VendorOrders refreshKey={ordersRefreshKey} onGoPickup={() => setActiveTab('pickup')} />
             )}
-            {activeTab === 'pickup' && <VendorQrPickup onOrdersRefresh={() => setOrdersRefreshKey((k) => k + 1)} />}
+            {activeTab === 'pickup' && (
+              <Suspense fallback={<p role="status" className="portal-muted p-6">Đang tải trình quét mã…</p>}>
+                <VendorQrPickup onOrdersRefresh={() => setOrdersRefreshKey((k) => k + 1)} />
+              </Suspense>
+            )}
             {activeTab === 'menu' && <VendorMenu />}
             {activeTab === 'stats' && <VendorDemandStats />}
             {activeTab === 'mealplans' && <VendorMealPlans />}
             {activeTab === 'forum' && <VendorForum />}
             {activeTab === 'wallet' && <VendorWallet refreshKey={walletRefreshKey} />}
             {activeTab === 'settings' && <VendorSettings />}
-            {activeTab === 'messages' && <MessagingCenter mode="vendor" theme={theme} />}
+            {activeTab === 'messages' && <MessagingCenter mode="vendor" theme={theme} onUnreadChange={setMsgUnread} />}
             {activeTab === 'notifications' && (
               <VendorNotifications
                 onGoOrders={() => setActiveTab('orders')}

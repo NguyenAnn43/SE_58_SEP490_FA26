@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import api from '../../../api/axios';
 import { appAlert } from '../../../utils/appAlert';
 import {
@@ -120,31 +120,61 @@ const REFUND_META = {
 };
 
 const REJECT_PRESETS = ['Hết món / hết nguyên liệu', 'Quầy tạm ngừng phục vụ', 'Không kịp chuẩn bị trong khung giờ', 'Quá tải đơn'];
+const ORDER_UPDATE_FIELDS = [
+  'status', 'approvalStatus', 'paymentStatus', 'rejectReason', 'rejectedAt',
+  'refundStatus', 'refundAmount', 'refundError', 'updatedAt',
+];
 
 const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('awaiting');
   const [slotFilter, setSlotFilter] = useState('all'); // khung giờ nhận món
-  const [busyId, setBusyId] = useState(null);
+  const [busyIds, setBusyIds] = useState(() => new Set());
+  const [reload, setReload] = useState(0);
   const [rejecting, setRejecting] = useState(null);   // đơn đang mở hộp thoại từ chối
   const [reason, setReason] = useState('');
   const [expanded, setExpanded] = useState(null);     // đơn đang xem lịch sử xử lý
   const [history, setHistory] = useState({});
 
-  const fetchOrders = useCallback(async () => {
-    try {
-      const res = await api.get('/orders/vendor/my-orders');
-      // Bỏ đơn payOS khách chưa thanh toán — không hiện ở bất kỳ tab nào (kể cả "Tất cả")
-      setOrders((res.data || []).filter((o) => displayStatus(o) !== 'unpaid'));
-    } catch (err) {
-      appAlert(err.response?.data?.message || 'Không tải được đơn hàng', { type: 'error' });
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.get('/orders/vendor/my-orders', { signal: controller.signal, timeout: 15000 });
+        if (controller.signal.aborted) return;
+        const incoming = (res.data || []).filter((order) => displayStatus(order) !== 'unpaid');
+        setOrders((previous) => {
+          const byId = new Map(previous.map((order) => [order._id, order]));
+          return incoming.map((order) => byId.get(order._id)?.updatedAt > order.updatedAt ? byId.get(order._id) : order);
+        });
+      } catch (err) {
+        if (!controller.signal.aborted) appAlert(err.response?.data?.message || 'Không tải được đơn hàng', { type: 'error' });
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }, refreshKey ? 120 : 0);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [refreshKey, reload]);
 
-  useEffect(() => { fetchOrders(); }, [fetchOrders, refreshKey]);
+  const expandedVersion = orders.find((order) => order._id === expanded)?.updatedAt;
+  const cachedHistory = history[expanded];
+  const historyEntries = cachedHistory?.version === expandedVersion ? cachedHistory?.entries : null;
+  const rejectingBusy = busyIds.has(rejecting?._id);
+  useEffect(() => {
+    if (!expanded || historyEntries) return undefined;
+    const controller = new AbortController();
+    const store = (entries) => {
+      if (!controller.signal.aborted) setHistory((previous) => ({ ...previous, [expanded]: { entries, version: expandedVersion } }));
+    };
+    api.get(`/orders/vendor/${expanded}`, { signal: controller.signal, timeout: 15000 })
+      .then(({ data }) => store(data.history || []))
+      .catch(() => store([]));
+    return () => controller.abort();
+  }, [expanded, expandedVersion, historyEntries]);
 
   // Hai bộ lọc kết hợp: số đếm ở tab trạng thái theo khung giờ đang chọn, số đếm ở khung giờ theo trạng thái đang chọn
   const matchSlot = (o) => slotFilter === 'all' || slotKeyOf(o) === slotFilter;
@@ -170,47 +200,49 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
   const visible = filter === 'processing' ? [...filtered].sort(byPickupTime) : filtered;
 
   const run = async (id, fn) => {
-    setBusyId(id);
+    setBusyIds((previous) => new Set(previous).add(id));
     try {
       const res = await fn();
+      const update = res?.data?.order;
+      if (update?._id === id) {
+        const fields = Object.fromEntries(ORDER_UPDATE_FIELDS.filter((key) => key in update).map((key) => [key, update[key]]));
+        setOrders((previous) => previous.map((order) => order._id === id && !(order.updatedAt > update.updatedAt)
+          ? { ...order, ...fields }
+          : order));
+      } else {
+        setReload((value) => value + 1);
+      }
       if (res?.data?.message) appAlert(res.data.message, { type: 'success' });
-      await fetchOrders();
       return true;
     } catch (err) {
       appAlert(err.response?.data?.message || 'Thao tác thất bại', { type: 'error' });
-      await fetchOrders();
+      const status = err.response?.status;
+      if (!status || status === 409 || status >= 500) setReload((value) => value + 1);
       return false;
     } finally {
-      setBusyId(null);
+      setBusyIds((previous) => {
+        const next = new Set(previous);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
-  const approve = (o) => run(o._id, () => api.put(`/orders/${o._id}/approve`));
-  const setStatus = (o, status) => run(o._id, () => api.put(`/orders/${o._id}/status`, { status }));
-  const retryRefund = (o) => run(o._id, () => api.post(`/orders/${o._id}/refund/retry`));
+  const approve = (o) => run(o._id, () => api.put(`/orders/${o._id}/approve`, { responseView: 'status' }));
+  const setStatus = (o, status) => run(o._id, () => api.put(`/orders/${o._id}/status`, { status, responseView: 'status' }));
+  const retryRefund = (o) => run(o._id, () => api.post(`/orders/${o._id}/refund/retry`, { responseView: 'status' }));
 
   const submitReject = async () => {
     const text = reason.trim();
     if (text.length < 3) return appAlert('Vui lòng nhập lý do từ chối (tối thiểu 3 ký tự).', { type: 'warning' });
-    const ok = await run(rejecting._id, () => api.put(`/orders/${rejecting._id}/reject`, { reason: text }));
+    const ok = await run(rejecting._id, () => api.put(`/orders/${rejecting._id}/reject`, { reason: text, responseView: 'status' }));
     if (ok) {
       setRejecting(null);
       setReason('');
     }
   };
 
-  const toggleHistory = async (o) => {
-    if (expanded === o._id) return setExpanded(null);
-    setExpanded(o._id);
-    if (!history[o._id]) {
-      try {
-        const res = await api.get(`/orders/vendor/${o._id}`);
-        setHistory((prev) => ({ ...prev, [o._id]: res.data.history || [] }));
-      } catch {
-        setHistory((prev) => ({ ...prev, [o._id]: [] }));
-      }
-    }
-  };
+  const toggleHistory = (o) => setExpanded((previous) => previous === o._id ? null : o._id);
 
   if (loading) return <div className="flex justify-center p-10"><Loader2 className="animate-spin text-[#F27124]" size={40} /></div>;
 
@@ -282,7 +314,7 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
         visible.map((order, idx) => {
           const ds = displayStatus(order);
           const meta = STATUS_META[ds] || { label: order.status, cls: 'portal-muted' };
-          const busy = busyId === order._id;
+          const busy = busyIds.has(order._id);
           const refund = REFUND_META[order.refundStatus];
           const group = filter === 'processing' ? pickupGroupLabel(order) : null;
           const showGroup = group && (idx === 0 || pickupGroupLabel(visible[idx - 1]) !== group);
@@ -379,11 +411,11 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
 
               {expanded === order._id && (
                 <div className="mt-4 border-t border-[var(--portal-border)] pt-3 space-y-1.5">
-                  {!history[order._id] ? (
+                  {!historyEntries ? (
                     <Loader2 size={16} className="animate-spin text-[#F27124]" />
-                  ) : history[order._id].length === 0 ? (
+                  ) : historyEntries.length === 0 ? (
                     <p className="text-xs portal-muted">Chưa có lịch sử xử lý.</p>
-                  ) : history[order._id].map((h) => (
+                  ) : historyEntries.map((h) => (
                     <p key={h._id} className="text-xs portal-text-secondary">
                       <span className="portal-muted">{new Date(h.createdAt).toLocaleString('vi-VN')}</span> · {h.fromStatus || '—'} → <strong>{h.toStatus}</strong> ({h.changedByRole}){h.note ? ` · ${h.note}` : ''}
                     </p>
@@ -398,7 +430,7 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
 
       {/* HỘP THOẠI TỪ CHỐI — bắt buộc lý do */}
       {rejecting && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => !busyId && setRejecting(null)}>
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => !rejectingBusy && setRejecting(null)}>
           <div className="bg-[var(--portal-card)] text-[var(--portal-text)] w-full max-w-md rounded-2xl p-6 border border-[var(--portal-border)] shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <h3 className="font-black text-lg">Từ chối đơn {shortCode(rejecting._id)}</h3>
             <p className="text-sm portal-muted mt-1">
@@ -421,9 +453,9 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
             />
             <p className="text-[11px] portal-muted text-right">{reason.length}/300</p>
             <div className="flex justify-end gap-2 mt-3">
-              <button type="button" disabled={!!busyId} onClick={() => setRejecting(null)} className="px-4 py-2 rounded-xl text-sm font-bold portal-text-secondary">Huỷ</button>
-              <button type="button" disabled={!!busyId || reason.trim().length < 3} onClick={submitReject} className="px-4 py-2 rounded-xl text-sm font-black bg-red-600 text-white hover:bg-red-500 disabled:opacity-50 flex items-center gap-1.5">
-                {busyId ? <Loader2 size={16} className="animate-spin" /> : <XCircle size={16} />} Xác nhận từ chối
+              <button type="button" disabled={rejectingBusy} onClick={() => setRejecting(null)} className="px-4 py-2 rounded-xl text-sm font-bold portal-text-secondary">Huỷ</button>
+              <button type="button" disabled={rejectingBusy || reason.trim().length < 3} onClick={submitReject} className="px-4 py-2 rounded-xl text-sm font-black bg-red-600 text-white hover:bg-red-500 disabled:opacity-50 flex items-center gap-1.5">
+                {rejectingBusy ? <Loader2 size={16} className="animate-spin" /> : <XCircle size={16} />} Xác nhận từ chối
               </button>
             </div>
           </div>

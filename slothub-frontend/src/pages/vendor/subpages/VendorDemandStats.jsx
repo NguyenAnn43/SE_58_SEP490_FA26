@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ResponsiveContainer, BarChart, Bar, LineChart, Line, ComposedChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
 } from 'recharts';
 import { Loader2, TrendingUp, TrendingDown, Minus, RefreshCw, Trophy, Info, LineChart as LineIcon, CalendarRange } from 'lucide-react';
-import api from '../../../api/axios';
+import { getShared } from '../../../api/axios';
 import { appAlert } from '../../../utils/appAlert';
 
 const vnd = (n) => `${Number(n || 0).toLocaleString('vi-VN')}đ`;
@@ -38,6 +38,24 @@ const Card = ({ title, icon, children, right }) => (
   </div>
 );
 
+const useVendorStats = (url, refresh, errorMessage) => {
+  const [state, setState] = useState({ data: null, loading: true });
+  useEffect(() => {
+    if (!url) return undefined;
+    let active = true;
+    setState((previous) => ({ url, data: previous.url === url ? previous.data : null, loading: true }));
+    getShared(url, { timeout: 15000 }).then(({ data }) => {
+      if (active) setState({ url, data, loading: false });
+    }).catch((error) => {
+      if (!active) return;
+      setState((previous) => ({ ...previous, loading: false }));
+      appAlert(error.response?.data?.message || errorMessage, { type: 'error' });
+    });
+    return () => { active = false; };
+  }, [url, refresh, errorMessage]);
+  return state.url === url ? state : { data: null, loading: Boolean(url) };
+};
+
 /** Thống kê món nổi bật + dự báo nhu cầu 30/60 ngày (chỉ đơn hợp lệ của quầy) */
 const VendorDemandStats = () => {
   const [preset, setPreset] = useState('30');
@@ -45,43 +63,14 @@ const VendorDemandStats = () => {
   const [to, setTo] = useState(toInput(new Date()));
   const [granularity, setGranularity] = useState('day');
   const [horizon, setHorizon] = useState(30);
-  const [top, setTop] = useState(null);
-  const [series, setSeries] = useState(null);
-  const [forecast, setForecast] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [forecastLoading, setForecastLoading] = useState(true);
-
-  const loadStats = useCallback(async () => {
-    setLoading(true);
-    try {
-      const q = `from=${from}&to=${to}`;
-      const [t, s] = await Promise.all([
-        api.get(`/vendor/stats/top-items?${q}&limit=10`),
-        api.get(`/vendor/stats/timeseries?${q}&granularity=${granularity}`),
-      ]);
-      setTop(t.data);
-      setSeries(s.data);
-    } catch (err) {
-      appAlert(err.response?.data?.message || 'Không tải được thống kê', { type: 'error' });
-    } finally {
-      setLoading(false);
-    }
-  }, [from, to, granularity]);
-
-  const loadForecast = useCallback(async () => {
-    setForecastLoading(true);
-    try {
-      const res = await api.get(`/vendor/stats/forecast?horizonDays=${horizon}`);
-      setForecast(res.data);
-    } catch (err) {
-      appAlert(err.response?.data?.message || 'Không tải được dự báo', { type: 'error' });
-    } finally {
-      setForecastLoading(false);
-    }
-  }, [horizon]);
-
-  useEffect(() => { loadStats(); }, [loadStats]);
-  useEffect(() => { loadForecast(); }, [loadForecast]);
+  const [refresh, setRefresh] = useState(0);
+  const range = from && to && from <= to ? `from=${from}&to=${to}` : null;
+  const { data: top, loading: topLoading } = useVendorStats(
+    range && `/vendor/stats/top-items?${range}&limit=10`, refresh, 'Không tải được thống kê món');
+  const { data: series, loading: seriesLoading } = useVendorStats(
+    range && `/vendor/stats/timeseries?${range}&granularity=${granularity}`, refresh, 'Không tải được biểu đồ');
+  const { data: forecast, loading: forecastLoading } = useVendorStats(
+    `/vendor/stats/forecast?horizonDays=${horizon}`, refresh, 'Không tải được dự báo');
 
   const choosePreset = (p) => {
     setPreset(p.id);
@@ -131,13 +120,13 @@ const VendorDemandStats = () => {
           {[['day', 'Theo ngày'], ['week', 'Theo tuần']].map(([g, label]) => (
             <button key={g} type="button" onClick={() => setGranularity(g)} className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${granularity === g ? 'bg-[var(--portal-text)] text-[var(--portal-card)] border-transparent' : 'border-[var(--portal-border)] portal-text-secondary'}`}>{label}</button>
           ))}
-          <button type="button" onClick={() => { loadStats(); loadForecast(); }} className="px-3 py-1.5 rounded-lg border border-[var(--portal-border)]" title="Tải lại">
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+          <button type="button" onClick={() => setRefresh((value) => value + 1)} className="px-3 py-1.5 rounded-lg border border-[var(--portal-border)]" title="Tải lại">
+            <RefreshCw size={14} className={topLoading || seriesLoading || forecastLoading ? 'animate-spin' : ''} />
           </button>
         </div>
       </div>
 
-      {loading && !top ? (
+      {topLoading && !top ? (
         <div className="flex justify-center p-10"><Loader2 className="animate-spin text-[#F27124]" size={36} /></div>
       ) : top && (
         <>

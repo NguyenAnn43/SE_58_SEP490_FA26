@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import api from '../../../api/axios';
+import api, { getShared } from '../../../api/axios';
 import { Bell, ArrowDownToLine, ArrowUpFromLine, Store, AlertTriangle, Info, CheckCircle2, Loader2, UserPlus, Wallet } from 'lucide-react';
 
 // Tab trong trang admin tương ứng với từng thông báo
@@ -20,9 +20,9 @@ const AdminNotifications = ({ onNavigateTab }) => {
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = async (reusePending = false) => {
     try {
-      const res = await api.get('/admin/notifications');
+      const res = await (reusePending ? getShared('/admin/notifications') : api.get('/admin/notifications'));
       setNotifications(res.data.notifications);
       setUnreadCount(res.data.unreadCount);
     } catch (error) {
@@ -33,7 +33,7 @@ const AdminNotifications = ({ onNavigateTab }) => {
   };
 
   useEffect(() => {
-    fetchNotifications();
+    fetchNotifications(true);
   }, []);
 
   const handleMarkAsRead = async (id) => {

@@ -70,8 +70,7 @@ const lookupUserVoucher = async ({ code, userId }) => {
  * @param {Object} params 
  * @returns {Promise<Object>}
  */
-const validateVoucherForOrder = async ({ code, userId, vendorId, orderTotal }) => {
-    const voucher = await lookupUserVoucher({ code, userId });
+const validateVoucherForOrder = ({ voucher, vendorId, orderTotal }) => {
     if (!voucher) {
         return { error: 'Mã voucher không hợp lệ hoặc đã hết hạn.' };
     }

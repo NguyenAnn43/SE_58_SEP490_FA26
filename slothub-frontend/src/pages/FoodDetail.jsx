@@ -12,7 +12,6 @@ const FoodDetail = () => {
       <FoodDetailModal
         itemId={id}
         onClose={() => navigate('/')}
-        onAddedToCart={() => navigate('/')}
       />
     </div>
   );

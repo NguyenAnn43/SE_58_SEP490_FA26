@@ -1,6 +1,8 @@
-import React, { useState, useEffect, useContext, useMemo } from 'react';
+import React, { useState, useEffect, useContext, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api from '../api/axios';
+import { getShared } from '../api/axios';
+import { cartErrorMessage, updateCartItem } from '../api/cart';
+import { appAlert } from '../utils/appAlert';
 import { AuthContext } from '../context/AuthContext';
 import FavoriteButton from './FavoriteButton';
 import PriceTag, { hasDiscount, formatDiscountEnd } from './PriceTag';
@@ -9,29 +11,15 @@ import {
   Loader2, Clock, ShieldCheck, MessageSquare
 } from 'lucide-react';
 
-const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUpdated }) => {
+const FoodDetailModal = ({ itemId, initialItem, onClose }) => {
   const navigate = useNavigate();
   const { user } = useContext(AuthContext);
   const [item, setItem] = useState(initialItem || null);
   const [loading, setLoading] = useState(!initialItem);
   const [quantity, setQuantity] = useState(1);
-  const [isAdding, setIsAdding] = useState(false);
+  const submitted = useRef(false);
 
   const userId = user?._id || user?.id;
-
-  const loadItem = async (id) => {
-    setLoading(true);
-    try {
-      const res = await api.get(`/menuitems/${id}`);
-      setItem(res.data);
-      return res.data;
-    } catch {
-      setItem(null);
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  };
 
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose();
@@ -44,14 +32,24 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
   }, [onClose]);
 
   useEffect(() => {
-    if (!itemId) return;
-    if (initialItem?._id === itemId) {
-      setItem(initialItem);
-      setLoading(false);
-    } else {
-      loadItem(itemId);
-    }
+    if (!itemId) return undefined;
+    const preview = initialItem?._id === itemId ? initialItem : null;
+    setItem(preview);
+    setLoading(!preview);
     setQuantity(1);
+    submitted.current = false;
+    if (preview && (Array.isArray(preview.reviews) || !preview.numReviews)) return undefined;
+
+    let active = true;
+    getShared(`/menuitems/${itemId}`)
+      .then(({ data }) => {
+        if (!active) return;
+        // Chi tiết trả trạng thái quầy hiện tại. Giữ trạng thái khung giờ đã chọn từ menu.
+        setItem(preview ? { ...preview, reviews: data.reviews, rating: data.rating, numReviews: data.numReviews } : data);
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [itemId, initialItem]);
 
   const hasReviewed = useMemo(() => {
@@ -62,22 +60,16 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
     });
   }, [item?.reviews, userId]);
 
-  const handleAdd = async () => {
+  const handleAdd = () => {
     if (!user) {
       alert('Vui lòng đăng nhập để đặt món!');
       navigate('/login');
       return;
     }
-    setIsAdding(true);
-    try {
-      const res = await api.post('/cart/add', { menuItemId: itemId, quantity });
-      onAddedToCart?.(res.data?.cart || res.data);
-      onClose();
-    } catch (err) {
-      alert(err.response?.data?.message || 'Lỗi thêm giỏ hàng');
-    } finally {
-      setIsAdding(false);
-    }
+    if (submitted.current || !item) return;
+    submitted.current = true;
+    updateCartItem(item, quantity).catch((err) => appAlert(cartErrorMessage(err), { type: 'error' }));
+    onClose();
   };
 
   // Đánh giá món KHÔNG gửi từ đây nữa: sinh viên đánh giá trong Lịch sử đơn hàng (đơn đã nhận món).
@@ -268,14 +260,14 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
               <button
                 type="button"
                 onClick={handleAdd}
-                disabled={isOutOfStock || isAdding}
+                disabled={isOutOfStock}
                 className={`flex-1 h-11 rounded-xl font-black text-sm flex items-center justify-center gap-2 transition-all ${
                   isOutOfStock
                     ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
                     : 'bg-gradient-to-r from-[#F27124] to-[#ff985e] text-white shadow-lg shadow-orange-500/25 hover:shadow-xl active:scale-[0.98]'
                 }`}
               >
-                {isAdding ? <Loader2 className="animate-spin" size={18} /> : <ShoppingCart size={18} />}
+                <ShoppingCart size={18} />
                 {isVendorClosed ? 'Không đặt được' : isOutOfStock ? 'Hết món' : `Thêm • ${(item.price * quantity).toLocaleString()}đ`}
               </button>
             </div>

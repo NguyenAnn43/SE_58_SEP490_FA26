@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useContext, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api from '../api/axios';
+import api, { getShared } from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import { useLocale } from '../context/LocaleContext';
 import { appAlert } from '../utils/appAlert';
@@ -112,6 +112,8 @@ const RewardProgress = ({ current, threshold, amount, t, compact }) => {
 
 const Forum = () => {
   const { user } = useContext(AuthContext);
+  const userId = user?._id || user?.id;
+  const role = user?.role;
   const { t } = useLocale();
   const navigate = useNavigate();
 
@@ -126,6 +128,7 @@ const Forum = () => {
   const [commentText, setCommentText] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [menuItems, setMenuItems] = useState([]);
+  const [loadingMenu, setLoadingMenu] = useState(false);
   const [form, setForm] = useState({ menuItemId: '', title: '', content: '', rating: 5 });
   // Bài vừa được admin duyệt (nhận qua socket) → viền nổi bật + nhãn "Mới" trong vài giây
   const [freshPostIds, setFreshPostIds] = useState([]);
@@ -133,35 +136,33 @@ const Forum = () => {
 
   // Feed mặc định "mới nhất": bài vừa được duyệt nằm trên cùng (server sắp theo thời điểm duyệt)
   const fetchPosts = useCallback(async () => {
-    const res = await api.get('/forum/posts', { params: { sort: 'new' } });
+    const res = await getShared('/forum/posts?sort=new');
     setPosts(res.data.posts || []);
   }, []);
 
   const fetchLeaderboard = useCallback(async () => {
-    const res = await api.get('/forum/leaderboard');
+    const res = await getShared('/forum/leaderboard');
     setLeaderboard(res.data || []);
   }, []);
 
   const fetchVouchers = useCallback(async () => {
-    const res = await api.get('/forum/my-vouchers');
+    const res = await getShared('/forum/my-vouchers');
     setVouchers(res.data || []);
   }, []);
 
-  const fetchMyPending = useCallback(async () => {
-    const res = await api.get('/forum/my-posts', { params: { status: 'pending' } });
+  const fetchMyPending = useCallback(async (fresh = false) => {
+    const url = '/forum/my-posts?status=pending';
+    const res = await (fresh ? api.get(url) : getShared(url));
     setMyPendingPosts(res.data.posts || []);
   }, []);
 
   useEffect(() => {
-    if (!user) return navigate('/login');
-    if (user.role !== 'student') return navigate('/');
+    if (!userId) return navigate('/login');
+    if (role !== 'student') return navigate('/');
     const load = async () => {
       setLoading(true);
       try {
         await Promise.all([fetchPosts(), fetchLeaderboard(), fetchVouchers(), fetchMyPending()]);
-        // Chỉ lấy món của các quầy sinh viên đã từng mua — chỉ những món này được chọn khi viết bài
-        const menuRes = await api.get('/forum/postable-items');
-        setMenuItems(Array.isArray(menuRes.data?.items) ? menuRes.data.items : []);
       } catch (e) {
         console.error(e);
       } finally {
@@ -169,11 +170,26 @@ const Forum = () => {
       }
     };
     load();
-  }, [user, navigate, fetchPosts, fetchLeaderboard, fetchVouchers, fetchMyPending]);
+  }, [userId, role, navigate, fetchPosts, fetchLeaderboard, fetchVouchers, fetchMyPending]);
+
+  const openCreate = async () => {
+    setMenuItems([]);
+    setLoadingMenu(true);
+    setShowCreate(true);
+    try {
+      const { data } = await getShared('/forum/postable-items');
+      setMenuItems(Array.isArray(data?.items) ? data.items : []);
+    } catch {
+      setShowCreate(false);
+      appAlert(t('forum.loadError'), { type: 'error' });
+    } finally {
+      setLoadingMenu(false);
+    }
+  };
 
   // ===== Realtime: admin duyệt / gỡ bài → cập nhật feed ngay, không cần tải lại trang =====
   useEffect(() => {
-    const myId = user?._id || user?.id;
+    const myId = userId;
     if (!myId) return undefined;
     const s = connectUserSocket(myId);
 
@@ -211,7 +227,7 @@ const Forum = () => {
       s.off('forum_post_removed', onRemoved);
       s.io.off('reconnect', onReconnect);
     };
-  }, [user, fetchPosts, fetchLeaderboard, fetchMyPending]);
+  }, [userId, fetchPosts, fetchLeaderboard, fetchMyPending]);
 
   // Dọn các timer nhãn "Mới" khi rời trang
   useEffect(() => () => freshTimers.current.forEach(clearTimeout), []);
@@ -283,8 +299,7 @@ const Forum = () => {
       appAlert(res.data.message || t('forum.postSuccessPending'), { type: 'success' });
       setShowCreate(false);
       setForm({ menuItemId: '', title: '', content: '', rating: 5 });
-      fetchMyPending();
-      fetchLeaderboard();
+      fetchMyPending(true).catch(() => {});
     } catch (err) {
       appAlert(err.response?.data?.message || t('common.error'), { type: 'error' });
     }
@@ -448,7 +463,7 @@ const Forum = () => {
             <LanguageToggle />
             <button
               type="button"
-              onClick={() => setShowCreate(true)}
+              onClick={openCreate}
               className="flex items-center gap-2 bg-gradient-to-r from-[#F27124] to-[#FF8C42] text-white px-4 py-2.5 rounded-2xl text-sm font-black shadow-lg shadow-orange-200/60 hover:shadow-orange-300/60 transition-all hover:-translate-y-0.5"
             >
               <PenLine size={16} /> {t('forum.newPost')}
@@ -735,7 +750,7 @@ const Forum = () => {
                   <p className="text-gray-400 font-bold mb-4">{t('forum.emptyPosts')}</p>
                   <button
                     type="button"
-                    onClick={() => setShowCreate(true)}
+                    onClick={openCreate}
                     className="inline-flex items-center gap-2 bg-[#F27124] text-white px-5 py-2.5 rounded-2xl text-sm font-black"
                   >
                     <Plus size={16} /> {t('forum.writeReview')}
@@ -803,7 +818,9 @@ const Forum = () => {
             <div className="p-6 space-y-5">
               <div>
                 <label className="block text-sm font-black text-gray-800 mb-2">{t('forum.pickDish')}</label>
-                {menuItems.length === 0 ? (
+                {loadingMenu ? (
+                  <Loader2 className="animate-spin text-[#F27124]" size={20} />
+                ) : menuItems.length === 0 ? (
                   /* Chưa mua ở quầy nào → không có món để chọn, hướng dẫn đi đặt món trước */
                   <p className="text-sm text-amber-700 bg-amber-50 border border-amber-100 rounded-2xl px-4 py-3">
                     {t('forum.noPurchasedStalls')}
@@ -882,7 +899,7 @@ const Forum = () => {
 
               <button
                 type="submit"
-                disabled={menuItems.length === 0}
+                disabled={loadingMenu || menuItems.length === 0}
                 className="w-full bg-gradient-to-r from-[#F27124] to-[#FF8C42] text-white py-4 rounded-2xl font-black text-base shadow-lg shadow-orange-200/60 hover:shadow-orange-300/60 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {t('forum.publish')}

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useContext } from 'react';
-import api from '../../../api/axios';
+import api, { getShared } from '../../../api/axios';
 import { AuthContext } from '../../../context/AuthContext';
 import {
   Wallet, ArrowUpFromLine, Clock, CheckCircle2, XCircle,
@@ -23,7 +23,7 @@ const VendorWallet = ({ refreshKey = 0 }) => {
     try {
       const [walletRes, notiRes] = await Promise.all([
         api.get('/transactions/vendor-wallet/me'),
-        api.get('/vendor/notifications'),
+        getShared('/vendor/notifications'),
       ]);
       setSummary(walletRes.data);
       const alerts = (notiRes.data?.notifications || []).filter(

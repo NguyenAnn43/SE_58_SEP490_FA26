@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 
 /**
- * Vòng quay "Hôm nay ăn gì?" trong chatbot — 10 món bán chạy trong tuần, xếp theo thứ hạng (#1 ở đỉnh, theo chiều kim đồng hồ).
+ * Vòng quay chọn món từ danh sách chatbot đã lọc và xếp hạng.
  * Món trúng do server chọn (winnerIndex) — vòng quay chỉ diễn hoạt cảnh rồi dừng đúng ô đó.
  * Mỗi lần spinKey đổi là quay lại từ góc hiện tại.
  */
@@ -25,7 +25,7 @@ const slicePath = (start, end) => {
 
 const shortName = (s = '', max = 14) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
-const FoodWheel = ({ items = [], winnerIndex = 0, spinKey = 0, done = false, canRespin = false, onDone, onRespin }) => {
+const FoodWheel = ({ items = [], criteriaLabel, winnerIndex = 0, spinKey = 0, done = false, canRespin = false, onDone, onRespin }) => {
   const [rotation, setRotation] = useState(0);
   const rotationRef = useRef(0);
   const onDoneRef = useRef(onDone);
@@ -106,7 +106,7 @@ const FoodWheel = ({ items = [], winnerIndex = 0, spinKey = 0, done = false, can
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-xl">🍽️</div>
       </div>
 
-      <p className="text-[10.5px] font-bold text-gray-400">Top món bán chạy trong tuần · cập nhật mỗi thứ Hai</p>
+      <p className="max-w-full text-center text-[10.5px] font-bold text-gray-500">{criteriaLabel || 'Ưu tiên món bán chạy trong tuần'}</p>
       {!done ? (
         <p className="text-xs font-bold text-gray-500 animate-pulse">Đang quay…</p>
       ) : canRespin && n > 1 ? (

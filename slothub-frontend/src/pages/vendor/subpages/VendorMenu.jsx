@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import api from '../../../api/axios';
+import api, { getShared } from '../../../api/axios';
 import { PlusCircle, Edit2, Trash2, Search, Loader2, Image as ImageIcon, Power, PowerOff, UtensilsCrossed, X, Star, MessageSquare, Flame, UploadCloud, Tag } from 'lucide-react';
 
 /** Date/ISO → giá trị cho <input type="datetime-local"> theo giờ máy */
@@ -35,6 +35,10 @@ const VendorMenu = () => {
   const [isEstimatingCalories, setIsEstimatingCalories] = useState(false);
   const [calorieExplanation, setCalorieExplanation] = useState('');
 
+  useEffect(() => () => {
+    if (imagePreview?.startsWith('blob:')) URL.revokeObjectURL(imagePreview);
+  }, [imagePreview]);
+
   const categories = ['Cơm', 'Bún/Phở', 'Đồ ăn vặt', 'Đồ uống', 'Tráng miệng'];
 
   const resetImagePicker = () => {
@@ -52,7 +56,7 @@ const VendorMenu = () => {
   // 1. Fetch dữ liệu thực đơn
   const fetchMenu = async () => {
     try {
-      const res = await api.get('/vendor/menu');
+      const res = await getShared('/vendor/menu', { timeout: 15000 });
       setMenuItems(res.data);
     } catch (error) {
       console.error("Lỗi lấy thực đơn:", error);
@@ -126,9 +130,9 @@ const VendorMenu = () => {
       let imageUrl = imageUrlFromForm;
       if (imageFile) {
         imageUrl = await uploadDishImage();
-        // Cập nhật lại form data để không phải upload lại khi lưu món
-        setFormData(prev => ({ ...prev, imageUrl }));
-        setImageFile(null); // Đã lưu online, giải phóng file cục bộ
+        setFormData((previous) => ({ ...previous, imageUrl }));
+        setImageFile(null);
+        setImagePreview(imageUrl);
       }
 
       const res = await api.post('/menuitems/estimate-calories', {
@@ -162,6 +166,9 @@ const VendorMenu = () => {
       let imageUrl = imageUrlFromForm;
       if (imageFile) {
         imageUrl = await uploadDishImage();
+        setFormData((previous) => ({ ...previous, imageUrl }));
+        setImageFile(null);
+        setImagePreview(imageUrl);
       }
       const payload = {
         ...formData,
@@ -173,15 +180,18 @@ const VendorMenu = () => {
         discountStartAt: localInputToIso(formData.discountStartAt),
         discountEndAt: localInputToIso(formData.discountEndAt),
       };
-      if (editingItem) {
-        await api.put(`/vendor/menu/${editingItem._id}`, payload);
-        alert("Cập nhật món thành công!");
+      const { data } = await (editingItem
+        ? api.put(`/vendor/menu/${editingItem._id}`, payload)
+        : api.post('/vendor/menu', payload));
+      if (typeof data?.item?.discountActive === 'boolean') {
+        setMenuItems((previous) => editingItem
+          ? previous.map((item) => item._id === data.item._id ? data.item : item)
+          : [data.item, ...previous]);
       } else {
-        await api.post('/vendor/menu', payload);
-        alert("Thêm món mới thành công!");
+        fetchMenu();
       }
       closeModal();
-      fetchMenu(); // Tải lại danh sách
+      alert(data.message || (editingItem ? 'Cập nhật món thành công!' : 'Thêm món mới thành công!'));
     } catch (error) {
       alert(error.response?.data?.message || 'Có lỗi xảy ra!');
     } finally {
@@ -192,8 +202,10 @@ const VendorMenu = () => {
   // 4. Bật/Tắt trạng thái "Còn hàng / Hết hàng" nhanh
   const toggleAvailability = async (id, currentStatus) => {
     try {
-      await api.put(`/vendor/menu/${id}`, { isAvailable: !currentStatus });
-      setMenuItems(menuItems.map(item => item._id === id ? { ...item, isAvailable: !currentStatus } : item));
+      const { data } = await api.put(`/vendor/menu/${id}`, { isAvailable: !currentStatus });
+      setMenuItems((previous) => previous.map((item) => item._id === id
+        ? { ...item, isAvailable: data?.item?.isAvailable ?? !currentStatus }
+        : item));
     } catch (error) {
       alert("Lỗi cập nhật trạng thái!");
     }
@@ -204,7 +216,7 @@ const VendorMenu = () => {
     if (!window.confirm(`Bạn có chắc muốn xóa món "${name}" khỏi thực đơn?`)) return;
     try {
       await api.delete(`/vendor/menu/${id}`);
-      setMenuItems(menuItems.filter(item => item._id !== id));
+      setMenuItems((previous) => previous.filter((item) => item._id !== id));
     } catch (error) {
       alert("Lỗi xóa món!");
     }

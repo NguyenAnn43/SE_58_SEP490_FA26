@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import api from '../../../api/axios';
+import React, { useState, useEffect } from 'react';
+import api, { getShared } from '../../../api/axios';
 import AdminCashFlowChart from '../../../components/admin/AdminCashFlowChart';
 import AdminCashFlowReconcile from '../../../components/admin/AdminCashFlowReconcile';
+import { startVisiblePolling } from '../../../utils/visiblePolling';
 import {
   DollarSign, Users, Store, Activity, TrendingUp, AlertCircle, Wallet, Receipt,
   ArrowDownToLine, ArrowUpFromLine, UserPlus, ChevronRight, Bell
@@ -63,32 +64,54 @@ const AdminDashboard = ({ onNavigateTab }) => {
   const [loading, setLoading] = useState(true);
   const [chartLoading, setChartLoading] = useState(true);
 
-  const loadDashboard = useCallback(async () => {
-    try {
-      setChartLoading(true);
-      const [statsRes, chartRes, activityRes] = await Promise.all([
-        api.get('/admin/stats'),
-        api.get(`/admin/cash-flow?period=${chartPeriod}&range=${chartRange}`),
-        api.get('/admin/activity?limit=12'),
-      ]);
-      setStatsData(statsRes.data);
-      setChartData(chartRes.data?.chartData || []);
-      setCashFlowMeta({
-        daily: chartRes.data?.daily || [],
-        summary: chartRes.data?.summary || null,
-        pending: chartRes.data?.pending || {},
-      });
-      setActivity({
-        notifications: activityRes.data?.notifications || [],
-        pending: activityRes.data?.pending || {},
-        unreadCount: activityRes.data?.unreadCount || 0,
-      });
-    } catch (error) {
-      console.error('Lỗi lấy dữ liệu Dashboard:', error);
-    } finally {
-      setLoading(false);
-      setChartLoading(false);
-    }
+  useEffect(() => {
+    let active = true;
+    const loadOverview = async () => {
+      try {
+        const [statsRes, activityRes] = await Promise.all([
+          getShared('/admin/stats', { timeout: 15000 }),
+          getShared('/admin/activity?limit=12', { timeout: 15000 }),
+        ]);
+        if (!active) return;
+        setStatsData(statsRes.data);
+        setActivity({
+          notifications: activityRes.data?.notifications || [],
+          pending: activityRes.data?.pending || {},
+          unreadCount: activityRes.data?.unreadCount || 0,
+        });
+      } catch (error) {
+        console.error('Lỗi lấy dữ liệu Dashboard:', error);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    const stop = startVisiblePolling(loadOverview, 45000);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadChart = async () => {
+      try {
+        const { data } = await getShared(`/admin/cash-flow?period=${chartPeriod}&range=${chartRange}`, { timeout: 15000 });
+        if (!active) return;
+        setChartData(data?.chartData || []);
+        setCashFlowMeta({ daily: data?.daily || [], summary: data?.summary || null, pending: data?.pending || {} });
+      } catch (error) {
+        console.error('Lỗi lấy dữ liệu dòng tiền:', error);
+      } finally {
+        if (active) setChartLoading(false);
+      }
+    };
+    setChartLoading(true);
+    const stop = startVisiblePolling(loadChart, 45000);
+    return () => {
+      active = false;
+      stop();
+    };
   }, [chartPeriod, chartRange]);
 
   /** Đổi kiểu kỳ → về số kỳ mặc định của kiểu đó (VD chuyển sang "Tháng" thì xem 6 tháng gần nhất) */
@@ -98,12 +121,6 @@ const AdminDashboard = ({ onNavigateTab }) => {
     setChartRange(CHART_PERIODS[period].defaultRange);
   };
   const chartRangeLabel = `${chartRange} ${CHART_PERIODS[chartPeriod].unit}`;
-
-  useEffect(() => {
-    loadDashboard();
-    const interval = setInterval(loadDashboard, 45000);
-    return () => clearInterval(interval);
-  }, [loadDashboard]);
 
   const handleActivityClick = async (noti) => {
     try {

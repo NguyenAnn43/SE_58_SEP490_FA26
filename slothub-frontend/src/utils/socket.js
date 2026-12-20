@@ -4,7 +4,7 @@ const isLocalhost = window.location.hostname === 'localhost' || window.location.
 // Mặc định lấy theo REACT_APP_API_URL (bỏ đuôi /api) → chỉ cần đặt 1 biến khi deploy
 const SOCKET_URL = process.env.REACT_APP_SOCKET_URL
   || (process.env.REACT_APP_API_URL && process.env.REACT_APP_API_URL.replace(/\/api\/?$/, ''))
-  || (isLocalhost ? 'http://localhost:5000' : 'https://slothub-toivoa.onrender.com');
+  || (isLocalhost ? 'http://localhost:5001' : 'https://slothub-toivoa.onrender.com');
 
 let socket = null;
 
@@ -26,9 +26,11 @@ export const getSocket = () => {
 
 export const connectUserSocket = (userId) => {
   const s = getSocket();
-  if (userId) joinedUserId = String(userId);
+  const nextUserId = userId ? String(userId) : joinedUserId;
+  const roomChanged = nextUserId !== joinedUserId;
+  joinedUserId = nextUserId;
   if (!s.connected) s.connect(); // sự kiện 'connect' ở trên sẽ vào phòng user
-  else if (userId) s.emit('join_user', String(userId));
+  else if (roomChanged) s.emit('join_user', joinedUserId);
   return s;
 };
 

@@ -1,16 +1,14 @@
-import React, { useState, useRef, useEffect, useContext, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MessageSquare, X, Send, Bot, User, Sparkles, Plus, Minus, Check, Flame, Utensils, Star, Info } from 'lucide-react';
 import api from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import { useLocale } from '../context/LocaleContext';
-import ChatOrderPanel, { draftInputOf } from './ChatOrderPanel';
+import ChatOrderPanel from './ChatOrderPanel';
+import useChatDraft, { draftInputOf } from './useChatDraft';
 import FoodDetailModal from './FoodDetailModal';
 import VoiceChatControls from './VoiceChatControls';
 import FoodWheel from './FoodWheel';
-
-/** Báo cho trang Home cập nhật icon giỏ hàng (giỏ được đồng bộ khi xác nhận đơn từ chatbot) */
-export const CART_UPDATED_EVENT = 'slothub:cart-updated';
 
 const vnd = (n) => `${Number(n || 0).toLocaleString('vi-VN')}đ`;
 const STATUS_LABEL = { Pending: 'Chờ quầy xác nhận', Processing: 'Quầy đang chuẩn bị', Rejected: 'Quầy từ chối', Ready: 'Sẵn sàng nhận', Completed: 'Hoàn thành', Cancelled: 'Đã huỷ' };
@@ -18,13 +16,13 @@ const PAYMENT_STATUS_LABEL = { Paid: 'Đã thanh toán', Unpaid: 'Chưa thanh to
 const SPINNING_TEXT = 'Để mình quay vòng quay chọn món cho bạn nhé... 🎡';
 const WHEEL_HINT = '🎡 Hôm nay ăn gì? Quay giúp mình';
 /** Câu chốt kết quả vòng quay (dùng khi quay lại ở máy khách) */
-const wheelText = (w) => `🎡 Vòng quay chọn cho bạn: **${w.name}**${w.vendor?.name ? ` @ ${w.vendor.name}` : ''} — ${vnd(w.price)}${w.calories != null ? ` · ${w.calories} kcal` : ''}${w.reason ? ` (${w.reason})` : ''}.\nBấm **Thêm vào đơn** để đặt luôn, hoặc **Quay lại** nếu chưa ưng nhé!`;
+const wheelText = (w, criteriaLabel) => `🎡 Vòng quay${criteriaLabel ? ` (${criteriaLabel})` : ''} chọn cho bạn: **${w.name}**${w.vendor?.name ? ` @ ${w.vendor.name}` : ''} — ${vnd(w.price)}${w.calories != null ? ` · ${w.calories} kcal` : ''}${w.reason ? ` (${w.reason})` : ''}.\nBấm **Thêm vào đơn** để đặt luôn, hoặc **Quay lại** nếu chưa ưng nhé!`;
 const newKey = () => (window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 const ChatWidget = () => {
   const { t, locale } = useLocale();
   const navigate = useNavigate();
-  const { fetchBalance } = useContext(AuthContext);
+  const { fetchBalance, setBalance } = useContext(AuthContext);
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
@@ -33,8 +31,7 @@ const ChatWidget = () => {
   // Ngữ cảnh hội thoại gửi kèm mỗi câu: món vừa gợi ý, tiêu chí đang áp dụng, đơn nháp
   const [lastSuggestions, setLastSuggestions] = useState([]);
   const [criteria, setCriteria] = useState({});
-  const [draft, setDraft] = useState(null);        // đơn nháp do server tính (giá, calo, cảnh báo...)
-  const [syncing, setSyncing] = useState(false);
+  const { draft, getDraft, syncing, syncError, replaceDraft, changeQuantity, changeFields, changeNote, retrySync } = useChatDraft();
   const [placing, setPlacing] = useState(false);
   const [orderError, setOrderError] = useState('');
   const [detailId, setDetailId] = useState(null);
@@ -51,36 +48,12 @@ const ChatWidget = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading, draft?.items?.length]);
 
-  /** Gửi bản nháp đã sửa lên server để tính lại tiền/calo/cảnh báo từ DB */
-  const refreshDraft = useCallback(async (input) => {
-    if (!input.items.length) {
-      setDraft(null);
-      return;
-    }
-    setSyncing(true);
-    setOrderError('');
-    try {
-      const res = await api.post('/chat/draft', { draft: input });
-      setDraft(res.data.draft);
-    } catch (error) {
-      setOrderError(error.response?.data?.message || 'Không cập nhật được đơn, thử lại nhé!');
-    } finally {
-      setSyncing(false);
-    }
-  }, []);
-
-  /** Thêm / bớt món từ thẻ gợi ý vào đơn nháp */
   const changeDraftQty = (item, delta) => {
-    const input = draftInputOf(draft);
-    const id = String(item._id);
-    const exists = input.items.find((i) => i._id === id);
-    const items = exists
-      ? input.items.map((i) => (i._id === id ? { ...i, quantity: i.quantity + delta } : i)).filter((i) => i.quantity > 0)
-      : delta > 0 ? [...input.items, { _id: id, quantity: delta }] : input.items;
-    refreshDraft({ ...input, items });
+    setOrderError('');
+    changeQuantity(item, delta);
   };
 
-  /** Tạo đơn thật: đồng bộ giỏ → POST /orders (kèm idempotencyKey) → payOS nếu chọn chuyển khoản */
+  /** Tạo đơn từ bản nháp đã kiểm tra, sau đó mở payOS nếu khách chọn chuyển khoản. */
   const placeOrder = async (view) => {
     if (!view?.ready || placing) return;
     const input = draftInputOf(view);
@@ -90,28 +63,15 @@ const ChatWidget = () => {
     setPlacing(true);
     setOrderError('');
     try {
-      const cartRes = await api.get('/cart');
-      const cart = cartRes.data?.items ? cartRes.data : cartRes.data?.cart;
-      const current = {};
-      (cart?.items || []).forEach((ci) => { current[String(ci.menuItem?._id || ci.menuItem)] = ci.quantity; });
-      for (const i of input.items) {
-        const delta = i.quantity - (current[i._id] || 0);
-        if (delta !== 0) await api.post('/cart/add', { menuItemId: i._id, quantity: delta });
-      }
-
-      const res = await api.post('/orders', {
+      const res = await api.post('/orders/from-draft', {
         paymentMethod: input.paymentMethod,
         deliveryType: 'pickup',
         pickupSlot: input.pickupSlot,
         pickupDate: input.pickupDate,
         note: input.note,
-        selectedMenuItemIds: input.items.map((i) => i._id),
+        items: input.items,
         idempotencyKey: placeKeyRef.current.key,
       });
-
-      api.get('/cart')
-        .then((r) => window.dispatchEvent(new CustomEvent(CART_UPDATED_EVENT, { detail: r.data?.items ? r.data : r.data?.cart })))
-        .catch(() => {});
 
       const orders = res.data.orders || (res.data.order ? [res.data.order] : []);
       const codes = orders.map((o) => `#${String(o._id).slice(-6).toUpperCase()}`).join(', ');
@@ -140,8 +100,9 @@ const ChatWidget = () => {
       lines.push('Mã QR/OTP nhận món có trong mục **Đơn hàng** và đã gửi về email của bạn.');
       addAi(lines.join('\n'), { goOrders: true });
 
-      fetchBalance?.();
-      setDraft(null);
+      if (typeof res.data.walletBalance === 'number') setBalance?.(res.data.walletBalance);
+      else if (input.paymentMethod === 'wallet') fetchBalance?.(true);
+      replaceDraft(null);
       placeKeyRef.current = { signature: '', key: '' };
     } catch (error) {
       // Giữ nguyên đơn nháp + key để khách thử lại mà không tạo đơn trùng
@@ -153,16 +114,17 @@ const ChatWidget = () => {
 
   const handleSendMessage = async (text) => {
     const userMessage = (text ?? inputText).trim();
-    if (!userMessage || isLoading) return;
+    if (!userMessage || isLoading || placing) return;
     setMessages((prev) => [...prev, { sender: 'user', text: userMessage }]);
     setInputText('');
     setIsLoading(true);
 
     try {
+      const currentDraft = getDraft();
       const context = {
         suggestions: lastSuggestions,
         criteria,
-        draft: draft ? draftInputOf(draft) : null,
+        draft: currentDraft ? draftInputOf(currentDraft) : null,
       };
       const res = await api.post('/chat/chat', { message: userMessage, context });
       const suggestions = Array.isArray(res.data.suggestions) ? res.data.suggestions : [];
@@ -171,7 +133,10 @@ const ChatWidget = () => {
 
       if (suggestions.length) setLastSuggestions(suggestions.map((s) => ({ _id: String(s._id), name: s.name })));
       if (res.data.criteria) setCriteria(res.data.criteria);
-      if (res.data.draft) setDraft(res.data.draft.items?.length ? res.data.draft : null);
+      if (res.data.draft) {
+        replaceDraft(res.data.draft);
+        setOrderError('');
+      }
       if (res.data.confirm && res.data.draft) await placeOrder(res.data.draft);
     } catch (error) {
       const errorMsg = error.response?.data?.reply || error.response?.data?.message || 'SlotAI đang đi ăn trưa, bạn đợi chút hoặc thử lại sau nha! 😥';
@@ -195,7 +160,7 @@ const ChatWidget = () => {
     setLastSuggestions([{ _id: String(item._id), name: item.name }]);
     setMessages((prev) => prev.map((m, i) => (i !== index ? m : {
       ...m,
-      text: wheelText(item),
+      text: wheelText(item, m.wheel.criteriaLabel),
       suggestions: [item],
       wheel: { ...m.wheel, winnerIndex: next, spinKey: (m.wheel.spinKey || 0) + 1 },
       wheelDone: false,
@@ -265,15 +230,15 @@ const ChatWidget = () => {
             <div className="flex items-center gap-1">
               <span className="text-[11px] font-black text-green-600 flex items-center gap-0.5"><Check size={12} /> Trong đơn</span>
               <div className="flex items-center gap-0.5 bg-gray-50 border border-gray-100 rounded-lg p-0.5">
-                <button type="button" disabled={syncing || placing} onClick={() => changeDraftQty(item, -1)} aria-label="Giảm" className="w-6 h-6 flex items-center justify-center rounded text-gray-600 hover:bg-white"><Minus size={12} /></button>
+                <button type="button" disabled={isLoading || placing} onClick={() => changeDraftQty(item, -1)} aria-label="Giảm" className="w-6 h-6 flex items-center justify-center rounded text-gray-600 hover:bg-white"><Minus size={12} /></button>
                 <span className="w-5 text-center text-sm font-black">{inDraft}</span>
-                <button type="button" disabled={syncing || placing} onClick={() => changeDraftQty(item, 1)} aria-label="Tăng" className="w-6 h-6 flex items-center justify-center rounded text-gray-600 hover:bg-white"><Plus size={12} /></button>
+                <button type="button" disabled={isLoading || placing} onClick={() => changeDraftQty(item, 1)} aria-label="Tăng" className="w-6 h-6 flex items-center justify-center rounded text-gray-600 hover:bg-white"><Plus size={12} /></button>
               </div>
             </div>
           ) : (
             <button
               type="button"
-              disabled={syncing || placing}
+              disabled={isLoading || placing}
               onClick={() => changeDraftQty(item, 1)}
               className="flex items-center gap-1 text-xs font-black px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#F27124] to-[#ff985e] text-white hover:shadow-md disabled:opacity-60"
             >
@@ -360,6 +325,7 @@ const ChatWidget = () => {
                   <div className="ml-12">
                     <FoodWheel
                       items={msg.wheel.items}
+                      criteriaLabel={msg.wheel.criteriaLabel}
                       winnerIndex={msg.wheel.winnerIndex}
                       spinKey={msg.wheel.spinKey}
                       done={!!msg.wheelDone}
@@ -399,13 +365,19 @@ const ChatWidget = () => {
                 draft={draft}
                 syncing={syncing}
                 placing={placing}
+                editingDisabled={isLoading || placing}
                 error={orderError}
-                onChange={refreshDraft}
+                syncError={syncError}
+                onRetrySync={retrySync}
+                onChange={(patch) => { setOrderError(''); changeFields(patch); }}
+                onQuantityChange={changeDraftQty}
+                onNoteChange={changeNote}
                 onShowDetail={(id) => setDetailId(String(id))}
-                onCancel={() => { setDraft(null); setOrderError(''); addAi('Đã huỷ đơn nháp. Cần gì cứ nhắn mình nhé! 🍱'); }}
-                onConfirm={() => placeOrder(draft)}
+                onCancel={() => { replaceDraft(null); setOrderError(''); addAi('Đã huỷ đơn nháp. Cần gì cứ nhắn mình nhé! 🍱'); }}
+                onConfirm={() => placeOrder(getDraft())}
               />
             )}
+            {!draft && syncError && <p role="status" className="text-xs font-bold text-red-500">{syncError}</p>}
             <div ref={messagesEndRef} />
           </div>
 

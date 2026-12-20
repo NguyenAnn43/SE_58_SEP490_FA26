@@ -1,5 +1,6 @@
 const MenuItem = require('../models/MenuItem');
 const TimeSlot = require('../models/TimeSlot');
+const { Types } = require('mongoose');
 const { getVendorStatus, timeToMinutes } = require('./vendorHours');
 const { withPricing } = require('./pricing');
 const { validatePickupSchedule } = require('./pickupSchedule');
@@ -49,9 +50,11 @@ const getPaymentMethods = () => {
 
 // ===================== DỮ LIỆU =====================
 
-const loadCatalog = async () => {
+const loadCatalog = async (itemIds) => {
+    const filter = { isAvailable: true };
+    if (itemIds) filter._id = { $in: itemIds };
     const [menuItems, slots] = await Promise.all([
-        MenuItem.find({ isAvailable: true })
+        itemIds?.length === 0 ? [] : MenuItem.find(filter)
             .populate('vendor', 'name openTime closeTime isActive isPaused pauseReason pausedUntil')
             .lean(),
         TimeSlot.find({ isActive: true }).sort({ startTime: 1 }).lean(),
@@ -143,7 +146,7 @@ Chọn ĐÚNG MỘT action:
 - "confirm_order": khách XÁC NHẬN đặt đơn đang có (VD "xác nhận", "ok đặt luôn", "chốt đơn").
 - "cancel_order": huỷ đơn nháp.
 - "clarify": thiếu thông tin quan trọng, cần hỏi lại.
-- "spin_wheel": khách KHÔNG BIẾT ĂN GÌ, muốn chọn ngẫu nhiên / random / quay vòng quay / bốc thăm món (VD "hôm nay không biết ăn gì", "random cho tôi 1 món dưới 40k", "quay vòng quay đi"). Điền criteria nếu khách nêu điều kiện.
+- "spin_wheel": khách muốn chọn ngẫu nhiên / random / quay vòng quay / bốc thăm món. Điền đủ criteria nếu khách nêu nhiều điều kiện. "Ít calo" là sortBy "calories_asc", không phải keywords. Nếu không thể chuyển một điều kiện sang tiêu chí có dữ liệu, dùng action "clarify" và nói rõ điều kiện đó.
 - "chat": câu hỏi chung không thuộc các loại trên (giờ mở cửa, hỏi thông tin quầy...).
 
 Trả về DUY NHẤT JSON:
@@ -154,7 +157,7 @@ Trả về DUY NHẤT JSON:
     "category": string|null,        // một trong: Cơm, Bún/Phở, Đồ ăn vặt, Đồ uống, Tráng miệng, Combo
     "excludeCategories": [string],  // VD khách nói "bữa ăn", "món ăn", "ăn trưa no bụng" (không phải đồ uống) -> ["Đồ uống"]
     "maxPrice": number|null, "minPrice": number|null,   // VNĐ, "50k" -> 50000
-    "maxCalories": number|null,
+    "maxCalories": number|null, "minCalories": number|null,
     "minRating": number|null,
     "highProtein": boolean,
     "sortBy": ${JSON.stringify(SORTS)} hoặc null,
@@ -212,7 +215,7 @@ const mergeCriteria = (prev = {}, next = {}, reset = false) => {
     return out;
 };
 
-const searchMenu = (criteria, catalog, { limit = 4, excludeIds = [] } = {}) => {
+const searchMenu = (criteria, catalog, { limit = 4, excludeIds = [], strictRanking = false } = {}) => {
     const notes = [];
     const exclude = new Set(excludeIds.map(String));
     const kw = (criteria.keywords || []).map(normalize).filter(Boolean);
@@ -236,23 +239,31 @@ const searchMenu = (criteria, catalog, { limit = 4, excludeIds = [] } = {}) => {
     const matchedBeforeData = pool.length;
 
     // Tiêu chí cần dữ liệu: chỉ xét món ĐÃ CÓ dữ liệu, báo rõ số món bị loại vì thiếu dữ liệu
-    if (criteria.maxCalories != null || criteria.sortBy === 'calories_asc') {
+    if (criteria.maxCalories != null || criteria.minCalories != null || criteria.sortBy === 'calories_asc') {
         const withCal = pool.filter((m) => m.calories != null);
         if (withCal.length < pool.length) notes.push(`${pool.length - withCal.length} món phù hợp chưa có dữ liệu calo nên không được so sánh.`);
         pool = withCal;
-        if (criteria.maxCalories != null) pool = pool.filter((m) => m.calories <= criteria.maxCalories);
+        if (criteria.maxCalories != null) pool = pool.filter((m) => criteria.maxCaloriesExclusive ? m.calories < criteria.maxCalories : m.calories <= criteria.maxCalories);
+        if (criteria.minCalories != null) pool = pool.filter((m) => criteria.minCaloriesExclusive ? m.calories > criteria.minCalories : m.calories >= criteria.minCalories);
     }
     if (criteria.minRating != null || criteria.sortBy === 'rating_desc') {
         const rated = pool.filter((m) => m.numReviews > 0);
         if (criteria.minRating != null) {
             if (rated.length < pool.length) notes.push(`${pool.length - rated.length} món chưa có đánh giá nên không xét.`);
-            pool = rated.filter((m) => (m.rating || 0) >= criteria.minRating);
+            pool = rated.filter((m) => criteria.minRatingExclusive ? m.rating > criteria.minRating : m.rating >= criteria.minRating);
+        } else if (strictRanking) {
+            pool = rated;
         }
     }
     if (criteria.highProtein || criteria.sortBy === 'protein_desc') {
         const withProtein = pool.filter((m) => m.protein != null);
         if (!withProtein.length) {
-            notes.push('Hiện chưa quầy nào nhập dữ liệu protein, nên mình chưa thể lọc theo protein — các món dưới đây chỉ xét theo tiêu chí còn lại.');
+            if (strictRanking) {
+                pool = withProtein;
+                notes.push('Các món phù hợp chưa có dữ liệu protein.');
+            } else {
+                notes.push('Hiện chưa quầy nào nhập dữ liệu protein, nên mình chưa thể lọc theo protein — các món dưới đây chỉ xét theo tiêu chí còn lại.');
+            }
         } else {
             if (withProtein.length < pool.length) notes.push(`${pool.length - withProtein.length} món chưa có dữ liệu protein nên không xét.`);
             pool = withProtein;
@@ -298,8 +309,9 @@ const buildReason = (m, idx, { criteria, sortBy, total }) => {
     if (sortBy === 'price_desc') parts.push(`Giá cao ${rank} (${vnd(m.price)})`);
     if (sortBy === 'protein_desc' && m.protein != null) parts.push(`Nhiều protein ${rank} (${m.protein}g/phần)`);
     if (criteria.maxPrice != null) parts.push(`giá ${vnd(m.price)} ≤ ${vnd(criteria.maxPrice)}`);
-    if (criteria.maxCalories != null && m.calories != null) parts.push(`${m.calories} kcal ≤ ${criteria.maxCalories} kcal`);
-    if (criteria.minRating != null && m.numReviews > 0) parts.push(`đánh giá ${(m.rating || 0).toFixed(1)} ≥ ${criteria.minRating}`);
+    if (criteria.maxCalories != null && m.calories != null) parts.push(`${m.calories} kcal ${criteria.maxCaloriesExclusive ? '<' : '≤'} ${criteria.maxCalories} kcal`);
+    if (criteria.minCalories != null && m.calories != null) parts.push(`${m.calories} kcal ${criteria.minCaloriesExclusive ? '>' : '≥'} ${criteria.minCalories} kcal`);
+    if (criteria.minRating != null && m.numReviews > 0) parts.push(`đánh giá ${(m.rating || 0).toFixed(1)} ${criteria.minRatingExclusive ? '>' : '≥'} ${criteria.minRating}`);
     return parts.join(' · ');
 };
 
@@ -311,8 +323,9 @@ const describeCriteria = (c = {}) => {
     if (c.vendorName) parts.push(`quầy ${c.vendorName}`);
     if (c.maxPrice != null) parts.push(`giá ≤ ${vnd(c.maxPrice)}`);
     if (c.minPrice != null) parts.push(`giá ≥ ${vnd(c.minPrice)}`);
-    if (c.maxCalories != null) parts.push(`≤ ${c.maxCalories} kcal`);
-    if (c.minRating != null) parts.push(`đánh giá ≥ ${c.minRating}`);
+    if (c.maxCalories != null) parts.push(`${c.maxCaloriesExclusive ? '<' : '≤'} ${c.maxCalories} kcal`);
+    if (c.minCalories != null) parts.push(`${c.minCaloriesExclusive ? '>' : '≥'} ${c.minCalories} kcal`);
+    if (c.minRating != null) parts.push(`đánh giá ${c.minRatingExclusive ? '>' : '≥'} ${c.minRating}`);
     if (c.highProtein && c.sortBy !== 'protein_desc') parts.push('nhiều protein');
     const sortText = {
         calories_asc: 'ít calo nhất', rating_desc: 'đánh giá cao nhất', price_asc: 'rẻ nhất',
@@ -325,30 +338,78 @@ const describeCriteria = (c = {}) => {
 // ===================== VÒNG QUAY "HÔM NAY ĂN GÌ" =====================
 
 /** Câu kiểu "không biết ăn gì", "random món", "quay vòng quay"... → mở vòng quay (không cần chờ AI) */
-const isWheelRequest = (message) => {
-    const t = normalize(message);
-    return /khong biet (an|chon|nen an) gi|chua biet (an|chon) gi|(hom nay|bay gio|trua nay|toi nay|sang nay) an gi|an gi (bay gio|hom nay|day)|\brandom\b|ngau nhien|vong quay|quay (mon|so|thu|giup|di|cho|vong)|boc tham|chon (bua|dai)|\bwheel\b/.test(t);
+const WHEEL_REQUEST = /khong biet (an|chon|nen an) gi|chua biet (an|chon) gi|(hom nay|bay gio|trua nay|toi nay|sang nay) an gi|an gi (bay gio|hom nay|day)|\brandom\b|ngau nhien|vong quay|quay (lai|tiep|lan nua|(?:cac )?mon|so|thu|giup|di|cho|vong)|boc tham|chon (bua|dai)|\bwheel\b/;
+const isWheelRequest = (message) => WHEEL_REQUEST.test(normalize(message));
+const isWheelRespin = (message) => /^quay (lai|tiep|lan nua)( di| nhe)?[.!?]*$/.test(normalize(message));
+
+const WHEEL_SORT_PHRASES = {
+    calories_asc: /\b(?:(?:it|thap|nhe) (?:calo|kcal)|(?:calo|kcal) (?:thap|it))(?: nhat)?\b/g,
+    rating_desc: /\b(?:danh gia cao|rating cao|ngon nhat)(?: nhat)?\b/g,
+    price_asc: /\b(?:gia re(?: nhat)?|re nhat|gia thap(?: nhat)?)\b/g,
+    protein_desc: /\b(?:nhieu protein|giau protein|giau dam|nhieu dam)(?: nhat)?\b/g,
+};
+
+const parseWheelCriteria = (message) => {
+    const criteria = {};
+    let remaining = normalize(message).replace(new RegExp(WHEEL_REQUEST.source, 'g'), ' ');
+    for (const [sortBy, phrase] of Object.entries(WHEEL_SORT_PHRASES)) {
+        remaining = remaining.replace(phrase, () => {
+            criteria.sortBy ??= sortBy;
+            return ' ';
+        });
+    }
+
+    // Biên giá dùng đơn vị đồng. Calo có thể là số thập phân nên giữ phép so sánh gốc.
+    const limit = /(?:(duoi|it hon|nho hon|toi da|khong qua|den|tren|hon|tu|toi thieu|it nhat|>=|<=|[<>≤≥])\s*)?(\d+(?:[,.]\d+)?)\s*(kcal|calo|nghin|ngan|dong|k|d|sao)\b(?:\s+(tro len|tro xuong))?/g;
+    remaining = remaining.replace(limit, (match, prefix, digits, unit, suffix) => {
+        if (!prefix && !suffix) return match;
+        const lower = suffix === 'tro len' || /^(tren|hon|tu|toi thieu|it nhat|>|>=|≥)$/.test(prefix);
+        const exclusive = !suffix && /^(duoi|it hon|nho hon|tren|hon|<|>)$/.test(prefix);
+        const thousands = /^(k|nghin|ngan)$/.test(unit);
+        const number = Number(!thousands && /^(d|dong)$/.test(unit) && /[.,]\d{3}$/.test(digits)
+            ? digits.replace(/[.,]/, '') : digits.replace(',', '.'));
+        if (unit === 'kcal' || unit === 'calo') {
+            const key = lower ? 'minCalories' : 'maxCalories';
+            criteria[key] = number;
+            criteria[`${key}Exclusive`] = exclusive;
+        } else if (unit === 'sao') {
+            if (!lower || number > 5) return match;
+            criteria.minRating = number;
+            criteria.minRatingExclusive = exclusive;
+        } else {
+            const price = thousands ? number * 1000 : number;
+            criteria[lower ? 'minPrice' : 'maxPrice'] = lower
+                ? (exclusive ? Math.floor(price) + 1 : Math.ceil(price))
+                : (exclusive ? Math.ceil(price) - 1 : Math.floor(price));
+        }
+        return ' ';
+    });
+
+    remaining = remaining
+        .replace(/\b(?:cac|nhung|mot|1|mon|an|thuc|don|quay|hom nay|voi|va|kem|co|theo|tieu chi|chi|gia|minh|toi|ban|cho|giup|di|nhe|luon|day|muon|can|hay|thu)\b/g, ' ')
+        .replace(/[^a-z0-9]/g, '')
+        .trim();
+    return { criteria, hasExtraCriteria: Boolean(remaining) };
 };
 
 /**
- * Vòng quay gồm tối đa WHEEL_SIZE món thật (quầy hoạt động, còn hàng; mặc định không lấy đồ uống),
- * xếp theo món BÁN CHẠY TRONG TUẦN (utils/weeklyBestSellers): tuần này trước, thiếu thì bù bằng
- * các tuần gần đây, rồi tới món đánh giá cao. Món trúng do server chọn ngẫu nhiên trong vòng.
- * Tiêu chí khách nêu (giá, calo, từ khoá...) vẫn được áp dụng.
+ * Lọc món theo điều kiện rồi giữ tối đa 10 món. Chỉ dùng lượt bán để xếp hạng
+ * nếu khách không yêu cầu ưu tiên calo, giá, đánh giá hoặc protein.
  */
 const buildWheel = (criteria, catalog, sellers = []) => {
     const c = { ...criteria };
-    delete c.sortBy;
+    const sortRequested = Boolean(c.sortBy || c.highProtein);
+    const desc = describeCriteria(c);
     if (!c.category && !(c.keywords || []).length && !(c.excludeCategories || []).length) c.excludeCategories = ['Đồ uống'];
-    let { results, notes } = searchMenu(c, catalog, { limit: 500 });
-    if (results.length < 2 && c.excludeCategories?.length && !criteria.excludeCategories?.length) {
+    let { results, notes } = searchMenu(c, catalog, { limit: sortRequested ? WHEEL_SIZE : 500, strictRanking: true });
+    if (!desc && results.length < 2) {
         ({ results, notes } = searchMenu({ ...c, excludeCategories: [] }, catalog, { limit: 500 }));
     }
 
     // results đã xếp theo đánh giá → dùng làm phần bù sau các món bán chạy
     const byId = new Map(results.map((m) => [String(m._id), m]));
     const ranked = [];
-    for (const s of sellers) {
+    for (const s of sortRequested ? [] : sellers) {
         const m = byId.get(s.menuItem);
         if (!m) continue;
         ranked.push({ m, s });
@@ -364,19 +425,21 @@ const buildWheel = (criteria, catalog, sellers = []) => {
         ...m,
         rank: i + 1,
         weekSold: s?.weekQty || 0,
-        reason: s?.weekQty
+        reason: sortRequested ? m.reason : s?.weekQty
             ? `Bán chạy #${i + 1} tuần này (${s.weekQty} phần)`
             : s?.pastQty
                 ? `Bán chạy #${i + 1} các tuần gần đây (${s.pastQty} phần)`
-                : `#${i + 1} — gợi ý thêm (chưa có lượt bán gần đây)`,
+                : desc ? m.reason : `#${i + 1} — gợi ý thêm (chưa có lượt bán gần đây)`,
     }));
     const winnerIndex = items.length ? Math.floor(Math.random() * items.length) : -1;
-    return { items, winnerIndex, notes, desc: describeCriteria(c) };
+    return { items, winnerIndex, notes, desc };
 };
 
 const wheelReply = (wheel) => {
     const w = wheel.items[wheel.winnerIndex];
-    return `🎡 Vòng quay ${wheel.items.length} món bán chạy trong tuần chọn cho bạn: **${w.name}**${w.vendor?.name ? ` @ ${w.vendor.name}` : ''} — ${vnd(w.price)}${w.calories != null ? ` · ${w.calories} kcal` : ''} (${w.reason}).\nBấm **Thêm vào đơn** để đặt luôn, hoặc **Quay lại** nếu chưa ưng nhé!`;
+    const pool = wheel.desc ? ` phù hợp (${wheel.desc})` : ' ưu tiên món bán chạy';
+    const action = wheel.items.length > 1 ? ', hoặc **Quay lại** nếu chưa ưng' : '';
+    return `🎡 Vòng quay ${wheel.items.length} món${pool} chọn cho bạn: **${w.name}**${w.vendor?.name ? ` @ ${w.vendor.name}` : ''} — ${vnd(w.price)}${w.calories != null ? ` · ${w.calories} kcal` : ''}${w.reason ? ` (${w.reason})` : ''}.\nBấm **Thêm vào đơn** để đặt luôn${action} nhé!`;
 };
 
 // ===================== 3) ĐƠN NHÁP =====================
@@ -422,7 +485,9 @@ const buildDraftView = (draft, catalog, user) => {
     const items = draft.items.map((d) => {
         const m = catalog.byId.get(d._id);
         let quantity = d.quantity;
-        if (m.countInStock != null && m.countInStock > 0 && quantity > m.countInStock) {
+        if (m.countInStock === 0) {
+            warnings.push(`"${m.name}" đã hết phần.`);
+        } else if (m.countInStock != null && m.countInStock > 0 && quantity > m.countInStock) {
             warnings.push(`"${m.name}" chỉ còn ${m.countInStock} phần — đã giảm số lượng.`);
             quantity = m.countInStock;
         }
@@ -549,31 +614,44 @@ const handleChatTurn = async ({ message, context = {}, user }) => {
         criteria: context.criteria && typeof context.criteria === 'object' ? context.criteria : {},
     };
 
-    // "Không biết ăn gì" → vòng quay; AI chỉ dùng để lấy thêm tiêu chí (giá, calo...), AI lỗi vẫn quay được
     let intent;
     if (isWheelRequest(message)) {
-        try {
-            intent = await interpret(message, ctx, catalog);
-        } catch (err) {
-            intent = { criteria: {} };
+        const local = parseWheelCriteria(message);
+        if (isWheelRespin(message)) {
+            intent = { action: 'spin_wheel', criteria: ctx.criteria };
+        } else if (!local.hasExtraCriteria) {
+            intent = { action: 'spin_wheel', criteria: local.criteria };
+        } else {
+            try {
+                const parsed = await interpret(message, ctx, catalog);
+                const criteria = { ...parsed.criteria, ...local.criteria };
+                intent = { ...parsed, action: parsed.action === 'clarify' || !describeCriteria(criteria) ? 'clarify' : 'spin_wheel', criteria };
+            } catch {
+                intent = { action: 'clarify' };
+            }
+            if (intent.action === 'clarify') {
+                return { reply: intent.clarifyQuestion || 'Mình chưa đọc được hết tiêu chí. Bạn thử nêu rõ giá, calo, loại món hoặc tên quầy nhé.', suggestions: [], criteria: ctx.criteria };
+            }
         }
-        intent.action = 'spin_wheel';
     } else {
         intent = await interpret(message, ctx, catalog);
     }
 
     if (intent.action === 'spin_wheel') {
         const criteria = mergeCriteria({}, intent.criteria, true);
+        criteria.sortBy ??= inferSortBy(message) ?? undefined;
         let sellers = [];
-        try {
-            sellers = await getWeeklyBestSellers();
-        } catch (err) {
-            console.error('⚠️ Lỗi lấy món bán chạy tuần:', err.message);
+        if (!criteria.sortBy && !criteria.highProtein) {
+            try {
+                sellers = await getWeeklyBestSellers();
+            } catch (err) {
+                console.error('⚠️ Lỗi lấy món bán chạy tuần:', err.message);
+            }
         }
         const wheel = buildWheel(criteria, catalog, sellers);
         if (!wheel.items.length) {
             return {
-                reply: `Hiện chưa có món nào${wheel.desc ? ` khớp (${wheel.desc})` : ''} để quay 😥 Bạn thử nới điều kiện nhé!`,
+                reply: [`Hiện chưa có món nào${wheel.desc ? ` khớp (${wheel.desc})` : ''} để quay 😥 Bạn thử nới điều kiện nhé!`, ...wheel.notes].join('\n'),
                 suggestions: [],
                 criteria,
             };
@@ -582,7 +660,7 @@ const handleChatTurn = async ({ message, context = {}, user }) => {
         return {
             reply: wheelReply(wheel) + (wheel.notes.length ? '\n' + wheel.notes.join('\n') : ''),
             suggestions: [winner],
-            wheel: { items: wheel.items, winnerIndex: wheel.winnerIndex },
+            wheel: { items: wheel.items, winnerIndex: wheel.winnerIndex, criteriaLabel: wheel.desc },
             criteria,
         };
     }
@@ -727,10 +805,16 @@ const handleChatTurn = async ({ message, context = {}, user }) => {
 
 /** Tính lại đơn nháp khi khách sửa trực tiếp trên thẻ đơn (số lượng, giờ nhận, thanh toán...) */
 const refreshDraft = async ({ draft, user }) => {
-    const catalog = await loadCatalog();
+    const itemIds = [...new Set((Array.isArray(draft?.items) ? draft.items : [])
+        .filter((item) => Math.floor(Number(item?.quantity) || 0) > 0)
+        .map((item) => String(item._id || ''))
+        .filter((id) => Types.ObjectId.isValid(id)))];
+    const catalog = await loadCatalog(itemIds);
     const clean = sanitizeDraft(draft, catalog);
     if (clean.items.length && !clean.pickupSlot && catalog.slots.length) {
-        const d = defaultSlot(catalog.slots);
+        const d = clean.pickupDate === 'tomorrow'
+            ? { slot: catalog.slots[0], date: 'tomorrow' }
+            : defaultSlot(catalog.slots);
         clean.pickupSlot = String(d.slot._id);
         clean.pickupDate = d.date;
     }

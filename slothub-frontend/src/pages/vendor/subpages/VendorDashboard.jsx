@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import api from '../../../api/axios';
+import { getShared } from '../../../api/axios';
 import {
   ShoppingBag, Wallet, UtensilsCrossed, TrendingUp, Clock,
   Loader2, Store, CircleDot, Package, Bell, ChevronRight, Flame, Users
@@ -25,8 +25,8 @@ const VendorDashboard = ({ onGoSettings, onGoOrders, onGoNotifications }) => {
     const load = async () => {
       try {
         const [dashRes, notiRes] = await Promise.all([
-          api.get('/vendor/dashboard'),
-          api.get('/vendor/notifications'),
+          getShared('/vendor/dashboard'),
+          getShared('/vendor/notifications'),
         ]);
         setData(dashRes.data);
         setVendorState(dashRes.data.vendor);

@@ -14,7 +14,9 @@ const formatReviews = (reviews = [], limit = 2) => {
 /** Xây dựng ngữ cảnh menu + quầy + review + calo cho SlotAI */
 const buildChatKnowledgeContext = async () => {
     const menuItems = (await MenuItem.find({})
-        .populate('vendor', 'name description openTime closeTime isActive category imageUrl')
+        .select('name description vendor category price discountPercent discountStartAt discountEndAt rating numReviews calories isAvailable countInStock reviews')
+        .slice('reviews', -3)
+        .populate('vendor', 'name description openTime closeTime isActive category isPaused pausedUntil pauseReason')
         .lean()).map((m) => withPricing(m));
 
     if (!menuItems.length) {

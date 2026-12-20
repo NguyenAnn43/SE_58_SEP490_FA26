@@ -1,7 +1,8 @@
 import React, { useCallback, useContext, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Heart, Loader2, ShoppingCart, Zap, Trash2, Star, Flame, Store, Eye } from 'lucide-react';
-import api from '../api/axios';
+import api, { getShared } from '../api/axios';
+import { cartErrorMessage, updateCartItem } from '../api/cart';
 import { AuthContext } from '../context/AuthContext';
 import { appAlert } from '../utils/appAlert';
 import { removeFavoriteLocal, loadFavoriteIds } from '../utils/favoritesStore';
@@ -22,6 +23,8 @@ const STATUS_STYLE = {
 const Favorites = () => {
   const navigate = useNavigate();
   const { user } = useContext(AuthContext);
+  const userId = user?._id || user?.id;
+  const role = user?.role;
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);
@@ -29,7 +32,7 @@ const Favorites = () => {
 
   const load = useCallback(async () => {
     try {
-      const res = await api.get('/favorites');
+      const res = await getShared('/favorites');
       setItems(res.data.items || []);
     } catch (err) {
       appAlert(err.response?.data?.message || 'Không tải được món yêu thích', { type: 'error' });
@@ -39,10 +42,10 @@ const Favorites = () => {
   }, []);
 
   useEffect(() => {
-    if (!user) { navigate('/login'); return; }
-    if (user.role !== 'student') { navigate('/'); return; }
+    if (!userId) { navigate('/login'); return; }
+    if (role !== 'student') { navigate('/'); return; }
     load();
-  }, [user, navigate, load]);
+  }, [userId, role, navigate, load]);
 
   const remove = async (f) => {
     setBusy(`rm-${f.favoriteId}`);
@@ -61,14 +64,15 @@ const Favorites = () => {
   const addToCart = async (f, reorder = false) => {
     setBusy(`${reorder ? 'ro' : 'add'}-${f.favoriteId}`);
     try {
-      await api.post('/cart/add', { menuItemId: f.menuItemId, quantity: 1 });
+      const pending = updateCartItem({ _id: f.menuItemId, name: f.name, price: f.price, imageUrl: f.imageUrl }, 1);
+      await pending;
       if (reorder) {
         navigate('/checkout');
       } else {
         appAlert(`Đã thêm "${f.name}" vào giỏ hàng.`, { type: 'success' });
       }
     } catch (err) {
-      appAlert(err.response?.data?.message || 'Không thêm được vào giỏ', { type: 'error' });
+      appAlert(cartErrorMessage(err), { type: 'error' });
       load(); // trạng thái món có thể vừa thay đổi
     } finally {
       setBusy(null);

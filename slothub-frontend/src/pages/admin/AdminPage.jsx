@@ -2,7 +2,7 @@ import React, { useState, useContext, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import { PortalThemeProvider, usePortalTheme } from '../../context/PortalThemeContext';
-import api from '../../api/axios';
+import api, { getShared } from '../../api/axios';
 import {
   LayoutDashboard, Users, Store, ArrowLeftRight,
   Settings, LogOut, Bell, ExternalLink, Zap, MessageSquare, MessagesSquare, Menu, X
@@ -18,6 +18,7 @@ import AdminForum from './subpages/AdminForum';
 import MessagingCenter from '../../components/messaging/MessagingCenter';
 import BrandLogo from '../../components/BrandLogo';
 import PortalThemeToggle from '../../components/PortalThemeToggle';
+import { startVisiblePolling } from '../../utils/visiblePolling';
 
 const AdminPageContent = () => {
   const { user, logout } = useContext(AuthContext);
@@ -29,6 +30,11 @@ const AdminPageContent = () => {
   const [msgUnread, setMsgUnread] = useState(0);
   const [forumPending, setForumPending] = useState(0);
   const [time, setTime] = useState(new Date());
+  const userId = user?._id || user?.id;
+  const isAdmin = user?.role === 'admin';
+  const notificationsTab = ['notifications', 'dashboard'].includes(activeTab) ? activeTab : null;
+  const isForumTab = activeTab === 'forum';
+  const isMessagesTab = activeTab === 'messages';
 
   useEffect(() => {
     const timer = setInterval(() => setTime(new Date()), 60000);
@@ -36,52 +42,43 @@ const AdminPageContent = () => {
   }, []);
 
   useEffect(() => {
+    if (!isAdmin || !userId) return undefined;
     const fetchUnreadCount = async () => {
       try {
-        if (user?.role === 'admin') {
-          const res = await api.get('/admin/notifications');
-          setUnreadCount(res.data.unreadCount);
-        }
+        const res = await getShared(notificationsTab === 'notifications' ? '/admin/notifications' : '/admin/notifications?summary=unread');
+        setUnreadCount(res.data.unreadCount);
       } catch (error) {
         console.error('Lỗi check thông báo:', error);
       }
     };
-    fetchUnreadCount();
-    const notifTimer = setInterval(fetchUnreadCount, 30000);
-    return () => clearInterval(notifTimer);
-  }, [user, activeTab]);
+    return startVisiblePolling(fetchUnreadCount);
+  }, [userId, isAdmin, notificationsTab]);
 
   useEffect(() => {
+    if (!isAdmin || !userId) return undefined;
     const fetchForumPending = async () => {
       try {
-        if (user?.role === 'admin') {
-          const res = await api.get('/forum/admin/posts', { params: { status: 'pending', limit: 1 } });
-          setForumPending(res.data.pendingCount || 0);
-        }
+        const res = await api.get('/forum/admin/posts', { params: { status: 'pending', limit: 1 } });
+        setForumPending(res.data.pendingCount || 0);
       } catch (e) {
         console.error(e);
       }
     };
-    fetchForumPending();
-    const ft = setInterval(fetchForumPending, 30000);
-    return () => clearInterval(ft);
-  }, [user, activeTab]);
+    return startVisiblePolling(fetchForumPending);
+  }, [userId, isAdmin, isForumTab]);
 
   useEffect(() => {
+    if (!isAdmin || !userId || isMessagesTab) return undefined;
     const fetchMsgUnread = async () => {
       try {
-        if (user?.role === 'admin') {
-          const res = await api.get('/messages/conversations');
-          setMsgUnread(res.data.totalUnread || 0);
-        }
+        const res = await getShared('/messages/conversations?summary=unread');
+        setMsgUnread(res.data.totalUnread || 0);
       } catch (e) {
         console.error(e);
       }
     };
-    fetchMsgUnread();
-    const t = setInterval(fetchMsgUnread, 30000);
-    return () => clearInterval(t);
-  }, [user, activeTab]);
+    return startVisiblePolling(fetchMsgUnread);
+  }, [userId, isAdmin, isMessagesTab]);
 
   const menuItems = [
     { id: 'dashboard', label: 'Tổng quan hệ thống', icon: <LayoutDashboard size={20} /> },
@@ -263,7 +260,7 @@ const AdminPageContent = () => {
             {activeTab === 'settings' && <AdminSettings />}
             {activeTab === 'vendors' && <AdminVendors />}
             {activeTab === 'forum' && <AdminForum />}
-            {activeTab === 'messages' && <MessagingCenter mode="admin" theme={theme} />}
+            {activeTab === 'messages' && <MessagingCenter mode="admin" theme={theme} onUnreadChange={setMsgUnread} />}
             {activeTab === 'notifications' && <AdminNotifications onNavigateTab={setActiveTab} />}
           </div>
         </div>
