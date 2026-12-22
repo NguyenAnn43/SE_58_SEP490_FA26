@@ -124,6 +124,7 @@ const sendPickupEmail = async ({ user, orders, vendorNames = {}, approved = fals
       ? `Bạn có <strong>${orders.length} đơn</strong> tại các quầy khác nhau. Mỗi quầy có mã QR và OTP riêng — vui lòng xuất trình đúng mã tại từng quầy khi nhận món.`
       : 'Dưới đây là mã QR và OTP để nhận món tại quầy. Bạn cũng có thể xem lại trong app mục <strong>Đơn hàng</strong>.'}
             </p>
+            <p>Sau khi quầy quét mã, bạn sẽ nhận thêm email xác nhận. Chỉ bấm xác nhận khi bạn đang ở quầy nhận món.</p>
             ${orderBlocks}
             <p style="font-size:12px;color:#94a3b8;text-align:center;margin:24px 0 0;">Email tự động từ SlotHub — không trả lời email này.</p>
           </div>

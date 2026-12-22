@@ -203,8 +203,14 @@ describe('Cập nhật trạng thái & nhận món (UC-22 / UC-41)', () => {
     const ctx = await setup();
     const order = await approvedOrder(ctx);
     const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { otpCode: order.otpCode } });
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode).toBe(202);
+    expect((await Order.findById(order._id)).status).toBe('Processing');
+    const attempts = await Promise.all([emailDecision(order), emailDecision(order)]);
+    expect(attempts.map(r => r.statusCode).sort()).toEqual([200, 409]);
     expect((await Order.findById(order._id)).status).toBe('Completed');
+    const result = await call(pickupStatus, { user: ctx.owner, params: { id: String(order._id), requestId: res.body.requestId } });
+    expect(result.body.state).toBe('confirmed');
+    expect(result.body.order.pickupRequest).toBeUndefined();
     const dish = await MenuItem.findById(ctx.dish._id);
     expect([dish.countInStock, dish.totalSold]).toEqual([19, 1]);
   });
@@ -212,7 +218,8 @@ describe('Cập nhật trạng thái & nhận món (UC-22 / UC-41)', () => {
     const ctx = await setup();
     const order = await approvedOrder(ctx);
     const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: `SLOTHUB:${order._id}` } });
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode).toBe(202);
+    expect((await emailDecision(order)).statusCode).toBe(200);
   });
   test('PICK-03 Nhập sai OTP → không nhận được món', async () => {
     const ctx = await setup();
@@ -226,6 +233,7 @@ describe('Cập nhật trạng thái & nhận món (UC-22 / UC-41)', () => {
     const ctx = await setup();
     const order = await approvedOrder(ctx);
     await call(orders.verifyVendorPickup, { user: ctx.owner, body: { otpCode: order.otpCode } });
+    await emailDecision(order);
     const again = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: String(order._id) } });
     expect(again.body.alreadyCompleted).toBe(true);
     expect((await MenuItem.findById(ctx.dish._id)).countInStock).toBe(19);
@@ -278,6 +286,7 @@ describe('Sinh viên huỷ đơn theo chính sách hoàn tiền', () => {
     const ctx = await setup();
     const order = await approvedOrder(ctx);
     await call(orders.verifyVendorPickup, { user: ctx.owner, body: { otpCode: order.otpCode } });
+    await emailDecision(order);
     const res = await call(orders.cancelMyOrder, { user: ctx.sv, params: { id: String(order._id) } });
     expect(res.statusCode).toBe(400);
   });
@@ -346,4 +355,66 @@ describe('Stock reservations', () => {
     expect((await MenuItem.findById(dish._id)).countInStock).toBe(1);
     expect((await Order.findById(r.body.order._id)).paymentStatus).toBe('Failed');
   });
+});
+
+const { decidePickup, pickupStatus } = require('../../controllers/pickupConfirmation');
+const sendEmail = require('../../utils/sendEmail');
+
+const emailDecision = (order, decision = 'confirm') => {
+  const mail = sendEmail.mock.calls.map(([m]) => m).reverse().find(m => m.message?.includes('/pickup/confirm#' + order._id));
+  const token = mail.message.split('.').pop();
+  return call(decidePickup, { body: { orderId: String(order._id), token, decision } });
+};
+
+test('Email is mandatory even for manual completion; denying leaves stock reserved', async () => {
+  const ctx = await setup();
+  const order = await approvedOrder(ctx);
+  const id = String(order._id);
+  const manual = await call(orders.updateOrderStatus, { user: ctx.owner, params: { id }, body: { status: 'Completed' } });
+  expect(manual.statusCode).toBe(409);
+  const scan = () => call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: id } });
+  const [first, second] = await Promise.all([scan(), scan()]);
+  expect(first.statusCode).toBe(202);
+  expect(second.body.requestId).toBe(first.body.requestId);
+  expect(sendEmail.mock.calls.filter(([m]) => m.message?.includes('/pickup/confirm#' + id))).toHaveLength(1);
+  const params = { id, requestId: first.body.requestId };
+  expect((await call(pickupStatus, { user: ctx.owner, params })).body.state).toBe('pending');
+  expect((await call(pickupStatus, { user: ctx.sv, params })).statusCode).toBe(403);
+  expect((await emailDecision(order, 'deny')).statusCode).toBe(200);
+  expect((await emailDecision(order)).statusCode).toBe(409);
+  expect((await call(pickupStatus, { user: ctx.owner, params })).body.state).toBe('denied');
+  expect((await Order.findById(id)).status).toBe('Processing');
+  expect((await MenuItem.findById(ctx.dish._id)).totalSold).toBe(0);
+});
+
+test('Expired email and incorrect tokens never complete pickup', async () => {
+  const ctx = await setup();
+  const order = await approvedOrder(ctx);
+  const id = String(order._id);
+  await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: id } });
+  expect((await call(decidePickup, { body: { token: '0'.repeat(64), orderId: id, decision: 'confirm' } })).statusCode).toBe(409);
+  await Order.updateOne({ _id: id }, { $set: { 'pickupRequest.expiresAt': new Date(0) } });
+  expect((await emailDecision(order)).statusCode).toBe(409);
+  expect((await Order.findById(id)).status).toBe('Processing');
+});
+
+test('Mail failure keeps the order open, permits retry, and does not expose the token', async () => {
+  const ctx = await setup();
+  const order = await approvedOrder(ctx);
+  const id = String(order._id);
+  const scan = () => call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: id } });
+  sendEmail.mockImplementationOnce(options => {
+    if (options.message.includes('/pickup/confirm#')) throw new Error('offline');
+  });
+  const failed = await scan();
+  expect(failed.statusCode).toBe(502);
+  expect((await Order.findById(id)).status).toBe('Processing');
+  const retry = await scan();
+  expect(retry.statusCode).toBe(202);
+  const mail = sendEmail.mock.calls.map(([m]) => m).reverse().find(m => m.message?.includes('/pickup/confirm#' + id));
+  expect(mail.email).toBe(ctx.sv.email);
+  expect(JSON.stringify(retry.body)).not.toContain(mail.message.split('.').pop());
+  expect((await Order.findById(id)).pickupRequest).toBeUndefined();
+  await Order.updateOne({ _id: id }, { status: 'Cancelled' });
+  expect((await emailDecision(order)).statusCode).toBe(409);
 });
