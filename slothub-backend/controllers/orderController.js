@@ -155,6 +155,12 @@ const createOrderCore = async (req, res, idempotencyKey) => {
         }
 
         const { itemsToProcess, vendorGroups } = buildVendorGroups(cart.items, selectedMenuItemIds);
+        if (typeof req.body.idempotencyKey === 'string' && req.body.idempotencyKey.trim().startsWith('cart:')) {
+            const snapshot = 'cart:' + itemsToProcess.map(i => i._id + '.' + i.quantity).sort().join(',');
+            if (snapshot !== req.body.idempotencyKey.trim()) {
+                return res.status(409).json({ message: 'Giỏ hàng đã thay đổi. Vui lòng tải lại trước khi thanh toán.' });
+            }
+        }
         if (itemsToProcess.length === 0) {
             return res.status(400).json({ message: 'Vui lòng chọn ít nhất một món để thanh toán!' });
         }
@@ -448,16 +454,33 @@ const createOrderCore = async (req, res, idempotencyKey) => {
 };
 
 
-// Khoá chống tạo đơn trùng: request đang xử lý (trong tiến trình) + tra DB theo idempotencyKey
-const inFlightOrderKeys = new Set();
-
+// Serialize checkout across processes without blocking separate vendors in one batch.
 const createOrder = async (req, res) => {
-    const raw = req.body?.idempotencyKey;
-    const idempotencyKey = typeof raw === 'string' ? raw.trim().slice(0, 100) : '';
-    if (!idempotencyKey) return createOrderCore(req, res, '');
-
     const userId = String(req.user.id);
+    const { idempotencyKey: raw, paymentMethod, pickupSlot, pickupDate, voucherCode, note } = req.body;
+    const key = typeof raw === 'string' ? raw.trim() : '';
+    const idempotencyKey = key.startsWith('cart:')
+        ? 'checkout:' + crypto.createHash('sha256').update(JSON.stringify([
+            key, paymentMethod, pickupSlot, pickupDate, voucherCode, note
+        ])).digest('hex')
+        : key.slice(0, 100);
+    const locks = Order.db.collection('checkoutlocks');
+    const token = crypto.randomUUID();
+    let acquired = false;
     try {
+        // Unique _id rejects simultaneous upserts. Recover after a crash in five minutes.
+        try {
+            await locks.updateOne(
+                { _id: userId, expiresAt: { $lte: new Date() } },
+                { $set: { token, expiresAt: new Date(Date.now() + 300000) } },
+                { upsert: true }
+            );
+            acquired = true;
+        } catch (error) {
+            if (error.code !== 11000) throw error;
+            return res.status(409).json({ message: 'Đơn đang được xử lý, vui lòng đợi trong giây lát.' });
+        }
+        if (!idempotencyKey) return await createOrderCore(req, res, '');
         const existing = await Order.find({ user: userId, idempotencyKey })
             .populate('vendor', 'name')
             .populate('items.menuItem', 'name price imageUrl');
@@ -471,23 +494,16 @@ const createOrder = async (req, res) => {
                 isPayOS: existing[0].paymentMethod === 'payos'
             });
         }
-    } catch (error) {
-        return res.status(500).json({ message: 'Lỗi kiểm tra đơn trùng', error: error.message });
-    }
-
-    const lockKey = `${userId}:${idempotencyKey}`;
-    if (inFlightOrderKeys.has(lockKey)) {
-        return res.status(409).json({ message: 'Đơn đang được xử lý, vui lòng đợi trong giây lát.' });
-    }
-    inFlightOrderKeys.add(lockKey);
-    try {
         return await createOrderCore(req, res, idempotencyKey);
+    } catch (error) {
+        console.error('Checkout failed', error);
+        if (!res.headersSent) return res.status(500).json({ message: 'Không thể xử lý đơn hàng.' });
     } finally {
-        inFlightOrderKeys.delete(lockKey);
+        if (acquired) await locks.deleteOne({ _id: userId, token })
+            .catch(error => console.error('Checkout lock release failed', error));
     }
 };
 
-// 2. [PUT] Cập nhật trạng thái (Dùng cho Vendor)
 const updateOrderStatus = async (req, res) => {
     try {
         const { status } = req.body;

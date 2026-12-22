@@ -43,6 +43,7 @@ const Checkout = () => {
 
   const [cart, setCart] = useState({ items: [], totalPrice: 0, vendorOpen: true, vendorStatusMessage: '' });
   const [loading, setLoading] = useState(true);
+  const submitting = React.useRef(false);
   const [isProcessing, setIsProcessing] = useState(false);
 
   const [pickupSlot, setPickupSlot] = useState('');
@@ -313,11 +314,15 @@ const Checkout = () => {
       return appAlert(voucherWarning, { type: 'warning' });
     }
 
+    if (submitting.current) return;
+    submitting.current = true;
     setIsProcessing(true);
     try {
       const selectedMenuItemIds = selectedItems.map((i) => getCartItemMenuId(i)).filter(Boolean);
       const res = await api.post('/orders', {
         paymentMethod,
+        // Cart line IDs survive reloads and change when the same dish is added again.
+        idempotencyKey: 'cart:' + selectedItems.map(i => i._id + '.' + i.quantity).sort().join(','),
         deliveryType: 'pickup',
         pickupSlot,
         pickupDate,
@@ -351,6 +356,7 @@ const Checkout = () => {
       const msg = err.response?.data?.message || err.response?.data?.error || 'Lỗi khi đặt hàng!';
       appAlert(msg, { type: 'error' });
     } finally {
+      submitting.current = false;
       setIsProcessing(false);
     }
   };

@@ -418,3 +418,18 @@ test('Mail failure keeps the order open, permits retry, and does not expose the 
   await Order.updateOne({ _id: id }, { status: 'Cancelled' });
   expect((await emailDecision(order)).statusCode).toBe(409);
 });
+
+test.each(['wallet', 'payos'])('Checkout concurrent retry %s', async paymentMethod => {
+  const { sv, dish, slot } = await setup();
+  await fillCart(sv, [[dish, 1]]);
+  const line = (await Cart.findOne({ user: sv._id })).items[0];
+  const send = () => placeOrder(sv, dish, slot, { paymentMethod, idempotencyKey: 'cart:' + line._id + '.1' });
+  const results = await Promise.all([send(), send(), send()]);
+  expect(results.map(r => r.statusCode)).toEqual(expect.arrayContaining([201]));
+  expect(results.every(r => [200, 201, 409].includes(r.statusCode))).toBe(true);
+  const retry = await send();
+  expect(retry.body.duplicate).toBe(true);
+  expect(await Order.countDocuments({ user: sv._id })).toBe(1);
+  expect((await User.findById(sv._id)).walletBalance).toBe(paymentMethod === 'wallet' ? 170000 : 200000);
+  expect((await MenuItem.findById(dish._id)).countInStock).toBe(dish.countInStock - 1);
+});
