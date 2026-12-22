@@ -1,3 +1,4 @@
+const { finishStock } = require('../utils/orderStock');
 const Order = require('../models/Order');
 const Vendor = require('../models/Vendor');
 const Transaction = require('../models/Transaction');
@@ -256,6 +257,7 @@ const rejectOrder = async (req, res) => {
             });
         }
 
+        await finishStock(order);
         await logOrderStatus({
             orderId: order._id, fromStatus: 'Pending', toStatus: 'Rejected',
             changedBy: req.user.id, changedByRole: req.user.role, note: `Chủ quầy từ chối: ${reason}`,
