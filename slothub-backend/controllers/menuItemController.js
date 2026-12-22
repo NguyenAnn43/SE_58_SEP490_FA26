@@ -42,25 +42,27 @@ const compareForDisplay = (a, b) => {
 
 const getAllMenuItems = async (req, res) => {
     try {
-        let slotOpts = {};
-        if (req.query.slotId) {
-            const slot = await TimeSlot.findById(req.query.slotId);
-            if (slot?.isActive !== false) {
-                slotOpts = { slotStart: slot.startTime, slotEnd: slot.endTime };
-            }
-        }
-
-        const [menu, bestsellers] = await Promise.all([
-            // Trả cả món chủ quầy đã tắt (isAvailable=false) → FE vẫn hiện, gắn nhãn "Tạm hết món", không cho đặt
-            MenuItem.find({}).populate('vendor', VENDOR_FIELDS),
+        // Fetch each public vendor once, independently of the menu and slot.
+        const [menu, vendors, slot, bestsellers] = await Promise.all([
+            MenuItem.find({}).select(req.query.view === 'home' ? '-reviews' : '').lean(),
+            Vendor.find({}).select(VENDOR_FIELDS).lean(),
+            req.query.slotId ? TimeSlot.findById(req.query.slotId).select('startTime endTime isActive').lean() : null,
             getBestsellerRanking(),
         ]);
+        const slotOpts = slot && slot.isActive !== false
+            ? { slotStart: slot.startTime, slotEnd: slot.endTime } : {};
+        const byId = new Map(vendors.map(v => [String(v._id), v]));
+        const statuses = new Map();
         const now = new Date();
         const result = menu.map((item) => {
-            const statusNow = getVendorStatus(item.vendor);
-            const statusInSlot = slotOpts.slotStart
-                ? getVendorStatus(item.vendor, slotOpts)
-                : statusNow;
+            const id = String(item.vendor);
+            item.vendor = byId.get(id) || null;
+            if (!statuses.has(id)) {
+                const statusNow = getVendorStatus(item.vendor);
+                const statusInSlot = slotOpts.slotStart ? getVendorStatus(item.vendor, slotOpts) : statusNow;
+                statuses.set(id, { statusNow, statusInSlot });
+            }
+            const { statusNow, statusInSlot } = statuses.get(id);
             return {
                 ...withPricing(item, now),
                 vendorIsOpen: statusInSlot.isOpen,

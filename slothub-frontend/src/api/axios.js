@@ -20,4 +20,14 @@ api.interceptors.request.use((config) => {
     return Promise.reject(error);
 });
 
+// Share only concurrent reads within one session, never a completed response.
+const pending = new Map();
+export const getShared = (url) => {
+    const key = JSON.stringify([localStorage.getItem('token'), url]);
+    if (!pending.has(key)) {
+        pending.set(key, api.get(url, { timeout: 12000 }).finally(() => pending.delete(key)));
+    }
+    return pending.get(key);
+};
+
 export default api;

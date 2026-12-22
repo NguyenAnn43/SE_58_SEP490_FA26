@@ -1,5 +1,5 @@
 import React, { createContext, useState, useEffect, useCallback } from 'react';
-import api from '../api/axios';
+import api, { getShared } from '../api/axios';
 
 export const AuthContext = createContext();
 
@@ -9,12 +9,20 @@ export const AuthProvider = ({ children }) => {
     // 🌟 KHỞI TẠO USER TỪ LOCALSTORAGE (GIÚP F5 KHÔNG BỊ VĂNG)
     const [user, setUser] = useState(() => {
         const savedUser = localStorage.getItem('user');
-        return savedUser ? JSON.parse(savedUser) : null;
+        try {
+            return savedUser ? JSON.parse(savedUser) : null;
+        } catch {
+            localStorage.removeItem('user');
+            return null;
+        }
     });
 
-    const fetchBalance = useCallback(async () => {
+    const fetchBalance = useCallback(async (initial = false) => {
         try {
-            const res = await api.get('/auth/profile'); 
+            const token = localStorage.getItem('token');
+            if (!token) return;
+            const res = await (initial === true ? getShared('/auth/profile') : api.get('/auth/profile'));
+            if (token !== localStorage.getItem('token')) return;
             setBalance(res.data.walletBalance);
             setUser(res.data);
             localStorage.setItem('user', JSON.stringify(res.data)); // Đồng bộ lại localStorage
@@ -38,7 +46,7 @@ export const AuthProvider = ({ children }) => {
     useEffect(() => {
         // Chỉ gọi fetchBalance nếu đã có token (đã đăng nhập)
         if(localStorage.getItem('token')){
-            fetchBalance();
+            fetchBalance(true);
         }
     }, [fetchBalance]);
 

@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef } from 'react';
-import api from '../api/axios';
+import api, { getShared } from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import { appAlert } from '../utils/appAlert';
 import { connectUserSocket } from '../utils/socket';
@@ -34,7 +34,7 @@ const StudentOrderNotifier = () => {
   // 1) Thông báo bị lỡ khi offline
   useEffect(() => {
     if (!userId || user?.role !== 'student') return;
-    api.get('/notifications/me')
+    getShared('/notifications/me')
       .then((res) => {
         const missed = (res.data?.notifications || [])
           .filter((n) => !n.isRead && MISSED_TYPES.includes(n.type) && !shownRef.current.has(String(n._id)))

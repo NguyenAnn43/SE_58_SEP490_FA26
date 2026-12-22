@@ -1,7 +1,7 @@
 import React, { useContext, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bell } from 'lucide-react';
-import api from '../api/axios';
+import { getShared } from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import { useLocale } from '../context/LocaleContext';
 import { connectUserSocket } from '../utils/socket';
@@ -21,19 +21,27 @@ const NotificationBell = () => {
   useEffect(() => {
     if (!userId || !isStudent) return undefined;
     let alive = true;
-    const load = () => api.get('/notifications/me')
+    const load = () => getShared('/notifications/me?summary=1')
       .then((res) => { if (alive) setUnread(res.data?.unreadCount || 0); })
       .catch(() => {});
 
     load();
-    const timer = setInterval(load, 30000);
+    const refresh = () => { if (!document.hidden) load(); };
+    const timer = setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', refresh);
     const s = connectUserSocket(userId);
     // Popup toàn app (StudentOrderNotifier) có thể đánh dấu đã đọc ngay → tải lại số thật sau 1 giây
-    const onNew = () => setTimeout(load, 1000);
+    let delay;
+    const onNew = () => {
+      clearTimeout(delay);
+      delay = setTimeout(refresh, 1000);
+    };
     s.on('student_notification', onNew);
     return () => {
       alive = false;
       clearInterval(timer);
+      clearTimeout(delay);
+      document.removeEventListener('visibilitychange', refresh);
       s.off('student_notification', onNew);
     };
   }, [userId, isStudent]);

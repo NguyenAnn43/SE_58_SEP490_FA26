@@ -37,8 +37,7 @@ const aggregateSold = (from) => Order.aggregate([
 /**
  * @returns {Promise<{ period: 'today'|'week'|'month'|null, ranking: Array<{ menuItemId: string, sold: number, orderCount: number, rank: number }> }>}
  */
-const getBestsellerRanking = async () => {
-    if (cache.data && Date.now() - cache.at < CACHE_MS) return cache.data;
+const calculateRanking = async () => {
 
     const today = startOfVnDay(new Date());
     const periods = [
@@ -60,8 +59,18 @@ const getBestsellerRanking = async () => {
             .slice(0, MAX_RANK)
             .map((r, i) => ({ menuItemId: String(r._id), sold: r.sold, orderCount: r.orderCount, rank: i + 1 })),
     };
-    cache = { at: Date.now(), data };
     return data;
+};
+
+let pending;
+const getBestsellerRanking = async () => {
+    if (cache.data && Date.now() - cache.at < CACHE_MS) return cache.data;
+    if (pending) return pending;
+    pending = calculateRanking().then(data => {
+        cache = { at: Date.now(), data };
+        return data;
+    }).finally(() => { pending = null; });
+    return pending;
 };
 
 /** Xoá cache (dùng khi test) */

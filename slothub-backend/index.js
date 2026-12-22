@@ -41,7 +41,7 @@ io.on('connection', (socket) => {
 // ==========================================
 // 2. MIDDLEWARE & DB
 // ==========================================
-app.use(cors());
+app.use(cors({ maxAge: 600 }));
 app.use(express.json()); 
 
 connectDB();

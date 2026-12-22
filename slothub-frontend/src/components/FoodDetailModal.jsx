@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useContext, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api from '../api/axios';
+import api, { getShared } from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import FavoriteButton from './FavoriteButton';
 import PriceTag, { hasDiscount, formatDiscountEnd } from './PriceTag';
@@ -19,19 +19,7 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
 
   const userId = user?._id || user?.id;
 
-  const loadItem = async (id) => {
-    setLoading(true);
-    try {
-      const res = await api.get(`/menuitems/${id}`);
-      setItem(res.data);
-      return res.data;
-    } catch {
-      setItem(null);
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [reviewsFailed, setReviewsFailed] = useState(false);
 
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose();
@@ -45,13 +33,21 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
 
   useEffect(() => {
     if (!itemId) return;
-    if (initialItem?._id === itemId) {
-      setItem(initialItem);
-      setLoading(false);
-    } else {
-      loadItem(itemId);
-    }
+    let active = true;
+    const preview = initialItem?._id === itemId ? initialItem : null;
     setQuantity(1);
+    setReviewsFailed(false);
+    setItem(preview);
+    setLoading(!preview);
+    if (preview && Array.isArray(preview.reviews)) return;
+    getShared(`/menuitems/${itemId}`)
+      .then(({ data }) => {
+        // Keep vendor availability for the selected slot, not the current time.
+        if (active) setItem(preview ? { ...preview, reviews: data.reviews } : data);
+      })
+      .catch(() => { if (active && preview) setReviewsFailed(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [itemId, initialItem]);
 
   const hasReviewed = useMemo(() => {
@@ -223,6 +219,7 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
                 </div>
               )}
 
+              {reviewsFailed && <p className="text-sm text-gray-500">Chưa tải được đánh giá.</p>}
               {reviews.length > 0 && (
                 <div className="border-t border-gray-100 pt-3">
                   <p className="text-xs font-black text-gray-500 uppercase tracking-wider mb-2">

@@ -22,7 +22,7 @@ const FoodCard = ({ item, onAdd, onViewDetail }) => {
       
       {/* HÌNH ẢNH MÓN */}
       <div className="relative h-48 w-full mb-4 rounded-[1.5rem] overflow-hidden bg-gray-50">
-        <img 
+        <img loading="lazy" decoding="async"
           src={item.imageUrl || 'https://via.placeholder.com/300?text=Food'} 
           alt={item.name} 
           className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700"
