@@ -1,3 +1,4 @@
+const { requestPickup } = require('./pickupConfirmation');
 const Order = require('../models/Order');
 const { reserveGroups, finishStock, InsufficientStock } = require('../utils/orderStock');
 const Transaction = require('../models/Transaction');
@@ -18,7 +19,6 @@ const {
 } = require('../utils/pickupCode');
 const {
     logOrderStatus,
-    logPickupVerification,
     logAudit,
     notifyStudent,
     logStudentWallet
@@ -50,48 +50,6 @@ const parseOrderIdFromQr = (raw) => {
 
 /** Mã đơn ngắn như trên app sinh viên, VD "#3628E7" */
 const shortOrderCode = (id) => `#${String(id).slice(-6).toUpperCase()}`;
-
-const applyOrderCompletion = async (order, meta = {}) => {
-    if (order.status === 'Completed') {
-        return { alreadyCompleted: true };
-    }
-    const prevStatus = order.status;
-    const completed = await Order.findOneAndUpdate(
-        { _id: order._id, status: prevStatus },
-        { status: 'Completed' }, { new: true }
-    );
-    if (!completed) {
-        if (await Order.exists({ _id: order._id, status: 'Completed' })) return { alreadyCompleted: true };
-        throw new Error('Order status changed during pickup');
-    }
-    order.status = 'Completed';
-    await finishStock(completed, true);
-    await logOrderStatus({
-        orderId: order._id,
-        fromStatus: prevStatus,
-        toStatus: 'Completed',
-        changedBy: meta.changedBy,
-        changedByRole: meta.changedByRole || 'vendor',
-        note: meta.note || 'Nhận món tại quầy'
-    });
-    if (meta.req && order.user) {
-        const vendorName = meta.vendorName
-            || (await Vendor.findById(order.vendor).select('name'))?.name
-            || 'quầy';
-        const methodLabel = { QR: 'quét mã QR', OTP: 'mã OTP' }[meta.method] || 'quầy xác nhận';
-        const pickedAt = new Date().toLocaleTimeString('vi-VN', {
-            hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh'
-        });
-        await notifyStudent(meta.req, {
-            userId: order.user,
-            title: 'Đã nhận món',
-            message: `Bạn đã nhận đơn ${shortOrderCode(order._id)} tại ${vendorName} lúc ${pickedAt} (${methodLabel}). Chúc bạn ngon miệng! Đừng quên đánh giá món nhé ⭐`,
-            type: 'ORDER_COMPLETED',
-            orderId: order._id
-        });
-    }
-    return { alreadyCompleted: false };
-};
 
 const CART_POPULATE = {
     path: 'items.menuItem',
@@ -533,6 +491,7 @@ const createOrder = async (req, res) => {
 const updateOrderStatus = async (req, res) => {
     try {
         const { status } = req.body;
+        if (typeof status !== 'string') return res.status(400).json({ message: 'Trạng thái không hợp lệ.' });
         const order = await Order.findById(req.params.id);
         if (!order) return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
 
@@ -591,24 +550,14 @@ const updateOrderStatus = async (req, res) => {
         }
 
         if (status === 'Completed') {
-            if (order.paymentStatus === 'Paid' && isPickupCodeExpired(order)) {
-                return res.status(400).json({ message: pickupCodeExpiredMessage() });
-            }
-            await applyOrderCompletion(order, {
-                req,
-                changedBy: req.user.id,
-                changedByRole: req.user.role,
-                note: 'Hoàn thành thủ công'
-            });
-            const populated = await Order.findById(order._id)
-                .populate('user', 'name')
-                .populate('items.menuItem', 'name price imageUrl');
-            return res.status(200).json({ message: 'Cập nhật thành công', order: populated });
+            return res.status(409).json({ message: 'Hãy quét QR hoặc nhập OTP và chờ sinh viên xác nhận qua email.' });
         }
 
         const prev = order.status;
+        const updated = await Order.updateOne({ _id: order._id, status: prev, 'pickupRequest.state': { $ne: 'confirmed' } },
+            { $set: { status } }, { runValidators: true });
+        if (!updated.matchedCount) return res.status(409).json({ message: 'Đơn vừa thay đổi. Vui lòng tải lại.' });
         order.status = status;
-        await order.save();
         await logOrderStatus({
             orderId: order._id,
             fromStatus: prev,
@@ -712,48 +661,7 @@ const verifyVendorPickup = async (req, res) => {
             return res.status(400).json({ message: pickupCodeExpiredMessage(), expired: true });
         }
 
-        const method = parsedId ? 'QR' : (otpCode ? 'OTP' : 'MANUAL_STATUS');
-        const { alreadyCompleted } = await applyOrderCompletion(order, {
-            req,
-            changedBy: req.user.id,
-            changedByRole: req.user.role,
-            note: `Xác nhận nhận món (${method})`,
-            vendorName: vendor.name,
-            method
-        });
-
-        await logPickupVerification({
-            order: order._id,
-            vendor: vendor._id,
-            student: order.user,
-            verifiedBy: req.user.id,
-            method,
-            success: true,
-            alreadyCompleted,
-            otpMatched: otpCode ? String(otpCode).trim() === order.otpCode : undefined,
-            note: alreadyCompleted ? 'Đơn đã hoàn thành trước đó' : 'Xác nhận thành công'
-        });
-        await logAudit({
-            actor: req.user.id,
-            actorRole: req.user.role,
-            action: 'ORDER_PICKUP_VERIFIED',
-            entityType: 'Order',
-            entityId: order._id,
-            metadata: { method, alreadyCompleted }
-        });
-
-        const populated = await Order.findById(order._id)
-            .populate('user', 'name phone')
-            .populate('items.menuItem', 'name price imageUrl');
-
-        res.status(200).json({
-            success: true,
-            alreadyCompleted,
-            message: alreadyCompleted
-                ? 'Đơn đã được xác nhận nhận món trước đó.'
-                : 'Xác nhận nhận món thành công!',
-            order: populated
-        });
+        return await requestPickup(req, res, order, vendor, parsedId ? 'QR' : 'OTP');
     } catch (error) {
         res.status(500).json({ message: 'Lỗi xác nhận nhận món', error: error.message });
     }

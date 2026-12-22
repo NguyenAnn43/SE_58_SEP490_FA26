@@ -50,6 +50,14 @@ const orderSchema = new mongoose.Schema({
     checkoutBatchId: { type: String, index: true },
 
     otpCode: { type: String },
+    pickupRequest: {
+        type: new mongoose.Schema({
+            id: String, hash: String, expiresAt: Date, sentAt: Date,
+            method: String, staff: mongoose.Schema.Types.ObjectId,
+            state: { type: String, enum: ['pending', 'confirmed', 'denied'] },
+        }, { _id: false }),
+        select: false,
+    },
     pickupCodeIssuedAt: { type: Date },
     pickupCodeExpiresAt: { type: Date },
 
