@@ -1,5 +1,5 @@
 const Order = require('../models/Order');
-const MenuItem = require('../models/MenuItem');
+const { reserveGroups, finishStock, InsufficientStock } = require('../utils/orderStock');
 const Transaction = require('../models/Transaction');
 const User = require('../models/User');
 const Cart = require('../models/Cart');
@@ -56,13 +56,16 @@ const applyOrderCompletion = async (order, meta = {}) => {
         return { alreadyCompleted: true };
     }
     const prevStatus = order.status;
-    for (const item of order.items) {
-        await MenuItem.findByIdAndUpdate(item.menuItem, {
-            $inc: { countInStock: -item.quantity, totalSold: item.quantity }
-        });
+    const completed = await Order.findOneAndUpdate(
+        { _id: order._id, status: prevStatus },
+        { status: 'Completed' }, { new: true }
+    );
+    if (!completed) {
+        if (await Order.exists({ _id: order._id, status: 'Completed' })) return { alreadyCompleted: true };
+        throw new Error('Order status changed during pickup');
     }
     order.status = 'Completed';
-    await order.save();
+    await finishStock(completed, true);
     await logOrderStatus({
         orderId: order._id,
         fromStatus: prevStatus,
@@ -160,6 +163,8 @@ const removeProcessedCartItems = async (cart, processedMenuItemIds) => {
 
 // 1. [POST] Sinh viên đặt đồ ăn (hỗ trợ chọn món + nhiều quầy)
 const createOrderCore = async (req, res, idempotencyKey) => {
+    const pending = new Set();
+    let debitUser;
     try {
         const { paymentMethod, note, pickupSlot, pickupDate, selectedMenuItemIds, voucherCode } = req.body;
         const userId = req.user.id;
@@ -270,18 +275,25 @@ const createOrderCore = async (req, res, idempotencyKey) => {
         }
 
         // --- XỬ LÝ THANH TOÁN VÍ NỘI BỘ ---
+        if (['wallet', 'payos', 'vnpay'].includes(paymentMethod)) {
+            await reserveGroups(groupEntries, pending);
+        }
+
         if (paymentMethod === 'wallet') {
-            const user = await User.findById(userId);
-            if (user.walletBalance < grandTotal) {
+            const user = await User.findOneAndUpdate(
+                { _id: userId, walletBalance: { $gte: grandTotal } },
+                { $inc: { walletBalance: -grandTotal } }, { new: true }
+            );
+            if (!user) {
                 return res.status(400).json({ message: 'Số dư ví không đủ!' });
             }
 
-            user.walletBalance -= grandTotal;
-            await user.save();
+            debitUser = userId;
             let runningBalance = user.walletBalance + grandTotal;
 
             for (const group of groupEntries) {
                 const newOrder = new Order({
+                    _id: group.hold._id, stockReserved: true,
                     user: userId,
                     vendor: group.vendorId,
                     items: group.processedItems,
@@ -305,6 +317,7 @@ const createOrderCore = async (req, res, idempotencyKey) => {
                 });
                 issuePickupCode(newOrder);
                 await newOrder.save();
+                pending.delete(group.hold);
                 if (group.voucherDiscount && voucherApplied) {
                     await markVoucherUsed(voucherApplied._id, newOrder._id);
                     voucherApplied = null;
@@ -361,6 +374,7 @@ const createOrderCore = async (req, res, idempotencyKey) => {
         if (paymentMethod === 'payos') {
             for (const group of groupEntries) {
                 const newOrder = new Order({
+                    _id: group.hold._id, stockReserved: true,
                     user: userId,
                     vendor: group.vendorId,
                     items: group.processedItems,
@@ -381,6 +395,7 @@ const createOrderCore = async (req, res, idempotencyKey) => {
                     idempotencyKey: idempotencyKey || undefined
                 });
                 await newOrder.save();
+                pending.delete(group.hold);
                 vendorNames[String(group.vendorId)] = group.vendor?.name || 'Quầy căng tin';
                 await logOrderStatus({
                     orderId: newOrder._id,
@@ -414,6 +429,7 @@ const createOrderCore = async (req, res, idempotencyKey) => {
         if (paymentMethod === 'vnpay') {
             for (const group of groupEntries) {
                 const newOrder = new Order({
+                    _id: group.hold._id, stockReserved: true,
                     user: userId,
                     vendor: group.vendorId,
                     items: group.processedItems,
@@ -430,6 +446,7 @@ const createOrderCore = async (req, res, idempotencyKey) => {
                     checkoutBatchId
                 });
                 await newOrder.save();
+                pending.delete(group.hold);
                 await logOrderStatus({
                     orderId: newOrder._id,
                     fromStatus: '',
@@ -459,7 +476,16 @@ const createOrderCore = async (req, res, idempotencyKey) => {
         return res.status(400).json({ message: 'Phương thức thanh toán không hợp lệ!' });
 
     } catch (error) {
+        if (error instanceof InsufficientStock) {
+            return res.status(400).json({ message: 'Món đã hết hoặc không đủ số lượng. Vui lòng kiểm tra lại giỏ hàng.' });
+        }
         res.status(500).json({ message: 'Lỗi tạo đơn', error: error.message });
+    } finally {
+        // Only orders successfully persisted retain their holds and wallet debit.
+        for (const hold of pending) {
+            await finishStock(hold);
+            if (debitUser) await User.updateOne({ _id: debitUser }, { $inc: { walletBalance: hold.amount } });
+        }
     }
 };
 
@@ -552,6 +578,7 @@ const updateOrderStatus = async (req, res) => {
             order.cancelledBy = isVendorRole(req.user.role) ? 'vendor' : (req.user.role === 'admin' ? 'admin' : 'system');
             order.cancelledAt = new Date();
             await order.save();
+            await finishStock(order);
             await logOrderStatus({
                 orderId: order._id,
                 fromStatus: prev,
@@ -860,6 +887,7 @@ const cancelMyOrder = async (req, res) => {
         if (!claimed) {
             return res.status(409).json({ message: 'Trạng thái đơn vừa thay đổi (quầy đã xử lý). Vui lòng tải lại.' });
         }
+        await finishStock(claimed);
         order.status = 'Cancelled';
 
         if (evaluation && refundAmount > 0) {

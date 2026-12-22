@@ -1,3 +1,4 @@
+const { reserveStock, finishStock, InsufficientStock } = require('./orderStock');
 const mongoose = require('mongoose');
 const MealPlan = require('../models/MealPlan');
 const MealPlanSubscription = require('../models/MealPlanSubscription');
@@ -352,7 +353,15 @@ const createMealOrder = async (sub, meal, menuItem, slotStartAt, slotEndAt, now)
         mealPlanSubscription: sub._id, mealPlanMealId: meal._id,
     });
     issuePickupCode(order, now);
-    await order.save();
+    order.stockReserved = true;
+    try {
+        await reserveStock(order, sub.vendor);
+        await order.save();
+    } catch (error) {
+        await finishStock(order);
+        if (error instanceof InsufficientStock) return null;
+        throw error;
+    }
     await logOrderStatus({ orderId: order._id, fromStatus: null, toStatus: 'Processing', changedByRole: 'system', note: `Tự tạo từ ${sub.planName}` });
     return { order, created: true };
 };
@@ -381,8 +390,11 @@ const generateDueMeals = async ({ now = new Date(), req = null } = {}) => {
                 const slotEndAt = R.atVnTime(meal.date, sub.slotEnd);
                 const serviceable = now < slotEndAt && menuItem && menuItem.isAvailable !== false && vendorServes(vendor, sub, slotStartAt);
 
-                if (serviceable) {
-                    const { order, created } = await createMealOrder(sub, meal, menuItem, slotStartAt, slotEndAt, now);
+                const resultOrder = serviceable
+                    ? await createMealOrder(sub, meal, menuItem, slotStartAt, slotEndAt, now)
+                    : null;
+                if (resultOrder) {
+                    const { order, created } = resultOrder;
                     meal.status = 'ORDERED';
                     meal.order = order._id;
                     if (created) {

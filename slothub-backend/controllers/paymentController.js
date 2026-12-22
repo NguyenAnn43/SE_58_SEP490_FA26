@@ -1,3 +1,4 @@
+const { cancelUnpaid, expireUnpaid } = require('../utils/orderStock');
 const Order = require('../models/Order');
 
 const { settleOrderPayment } = require('../utils/settleOrderPayment');
@@ -75,7 +76,7 @@ const finalizePaidOrders = async (req, orders, transactionId) => {
 
     for (const order of orders) {
 
-        if (order.paymentStatus === 'Paid') continue;
+        if (order.paymentStatus !== 'Unpaid' || order.status !== 'Pending') continue;
 
 
 
@@ -89,7 +90,13 @@ const finalizePaidOrders = async (req, orders, transactionId) => {
 
         issuePickupCode(order);
 
-        await order.save();
+        const paid = await Order.updateOne(
+            { _id: order._id, paymentStatus: 'Unpaid', status: 'Pending' },
+            { $set: { paymentStatus: 'Paid', approvalStatus: 'PENDING', transactionId: order.transactionId,
+                otpCode: order.otpCode, pickupCodeIssuedAt: order.pickupCodeIssuedAt,
+                pickupCodeExpiresAt: order.pickupCodeExpiresAt } }
+        );
+        if (!paid.modifiedCount) continue;
 
 
 
@@ -167,6 +174,9 @@ const createPaymentLink = async (req, res) => {
 
         let primaryOrder = await Order.findById(orderId);
 
+        if (primaryOrder && (primaryOrder.paymentStatus !== 'Unpaid' || primaryOrder.status !== 'Pending')) {
+            return res.status(409).json({ message: 'Đơn hàng không còn chờ thanh toán.' });
+        }
         if (!primaryOrder) return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
 
 
@@ -436,30 +446,11 @@ const verifyPaymentReturn = async (req, res) => {
 
                 const primaryOrder = await Order.findOne({ orderCode: Number(orderCode) });
 
-                if (primaryOrder?.checkoutBatchId) {
-
-                    await Order.updateMany(
-
-                        { checkoutBatchId: primaryOrder.checkoutBatchId, paymentStatus: 'Unpaid' },
-
-                        { status: 'Cancelled', paymentStatus: 'Failed' }
-
-                    );
-
-                } else {
-
-                    await Order.findOneAndUpdate(
-
-                        { orderCode: Number(orderCode) },
-
-                        { status: 'Cancelled', paymentStatus: 'Failed' },
-
-                        { new: true }
-
-                    );
-
+                if (primaryOrder) {
+                    await cancelUnpaid(primaryOrder.checkoutBatchId
+                        ? { checkoutBatchId: primaryOrder.checkoutBatchId }
+                        : { _id: primaryOrder._id });
                 }
-
             }
 
             return res.status(400).json({ message: "Giao dịch đã bị hủy bởi người dùng." });
@@ -507,4 +498,6 @@ const verifyPaymentReturn = async (req, res) => {
 
 
 
-module.exports = { createPaymentLink, createDepositLink, payosWebhook, verifyPaymentReturn };
+const expireUnpaidOrders = () => expireUnpaid(code => payos.paymentRequests.get(code));
+
+module.exports = { expireUnpaidOrders, createPaymentLink, createDepositLink, payosWebhook, verifyPaymentReturn };

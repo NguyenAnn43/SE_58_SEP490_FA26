@@ -116,7 +116,14 @@ app.use('/api/image-search', require('./routes/imageSearchRoutes'));
 // ==========================================
 const PORT = process.env.PORT || 5000;
 
+const { expireUnpaidOrders } = require('./controllers/paymentController');
 server.listen(PORT, () => {
+    const sweep = async () => {
+        try { await expireUnpaidOrders(); }
+        catch (err) { console.error('Stock expiry:', err); }
+        finally { setTimeout(sweep, 60000).unref(); }
+    };
+    setTimeout(sweep, 60000).unref();
     console.log(`🚀 Server SlotHub running on port ${PORT}`);
     console.log(`📡 Real-time engine (Socket.io) is active!`);
 });

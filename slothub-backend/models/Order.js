@@ -4,6 +4,7 @@ const orderSchema = new mongoose.Schema({
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     vendor: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
 
+    stockReserved: { type: Boolean, default: false },
     items: [{
         menuItem: { type: mongoose.Schema.Types.ObjectId, ref: 'MenuItem', required: true },
         quantity: { type: Number, required: true, min: 1 },

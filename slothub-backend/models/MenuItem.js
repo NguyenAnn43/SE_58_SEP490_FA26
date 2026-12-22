@@ -25,6 +25,7 @@ const menuItemSchema = new mongoose.Schema({
     fat: { type: Number, min: 0 },
     
     // Kho
+    stockHolds: { type: [mongoose.Schema.Types.ObjectId], select: false, default: undefined },
     countInStock: { type: Number, default: 50, min: 0 }, 
     dailyQuota: { type: Number, default: 100 }, 
     totalSold: { type: Number, default: 0 },

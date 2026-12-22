@@ -48,7 +48,7 @@ const SupportBadge = ({ status }) => {
 const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversationId = null, compact = false }) => {
   const { user } = useContext(AuthContext);
   const [conversations, setConversations] = useState([]);
-  const [activeId, setActiveId] = useState(null);
+  const [activeId, selectId] = useState(null);
   const [activeMeta, setActiveMeta] = useState(null);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
@@ -63,9 +63,21 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
   const [supportBusy, setSupportBusy] = useState(false);
   const bottomRef = useRef(null);
   const activeIdRef = useRef(activeId);
+  const historyRequest = useRef(0);
+  const listRequest = useRef(0);
+  const setActiveId = useCallback((id) => {
+    if (id === activeIdRef.current) return;
+    activeIdRef.current = id;
+    historyRequest.current += 1;
+    selectId(id);
+    setMessages([]);
+    setActiveMeta(null);
+    setInput('');
+    setShowSupportForm(false);
+    setSupportReason('');
+  }, []);
   const userIdRef = useRef(null);
 
-  activeIdRef.current = activeId;
   userIdRef.current = user?._id || user?.id || null;
 
   const isDark = theme === 'dark';
@@ -76,26 +88,36 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
   const activeRow = isDark ? 'bg-[#F27124]/15 border-[#F27124]/40' : 'bg-orange-50 border-orange-200';
 
   const loadConversations = useCallback(async () => {
+    const request = ++listRequest.current;
     try {
       const res = await api.get('/messages/conversations');
+      if (request !== listRequest.current) return;
       setConversations(res.data.conversations || []);
       setTotalUnread(res.data.totalUnread || 0);
     } catch (e) {
       console.error(e);
     } finally {
-      setLoading(false);
+      if (request === listRequest.current) setLoading(false);
     }
   }, []);
 
   const loadMessages = useCallback(async (convId) => {
+    if (activeIdRef.current !== convId) return;
+    const request = ++historyRequest.current;
     try {
       const res = await api.get(`/messages/conversations/${convId}/messages`);
-      setMessages(res.data.messages || []);
+      if (request !== historyRequest.current) return;
+      const history = res.data.messages || [];
+      const ids = new Set(history.map(m => m._id));
+      // Keep live messages received while the history request was in flight.
+      setMessages(prev => [...history, ...prev.filter(m => !ids.has(m._id) &&
+        (!history.length || m.createdAt >= history[history.length - 1].createdAt))]);
       setActiveMeta(res.data.conversation);
       await api.put(`/messages/conversations/${convId}/read`);
       loadConversations();
     } catch (e) {
       // Admin mất quyền xem (quầy đã kết thúc hỗ trợ) → đóng khung chat, tải lại danh sách
+      if (request !== historyRequest.current) return;
       if (e.response?.status === 403) {
         setActiveId(null);
         setActiveMeta(null);
@@ -105,13 +127,13 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
       }
       console.error(e);
     }
-  }, [loadConversations]);
+  }, [loadConversations, setActiveId]);
 
   useEffect(() => {
     if (initialConversationId) {
       setActiveId(initialConversationId);
     }
-  }, [initialConversationId]);
+  }, [initialConversationId, setActiveId]);
 
   useEffect(() => {
     loadConversations();
@@ -142,7 +164,7 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
           if (msgId && prev.some((m) => String(m._id) === msgId)) return prev;
           return [...prev, msg];
         });
-        api.put(`/messages/conversations/${convId}/read`).catch(() => {});
+        api.put(`/messages/conversations/${convId}/read`).then(loadConversations).catch(() => {});
         // Tin hệ thống = trạng thái hỗ trợ vừa đổi (mời / tham gia / kết thúc) → tải lại để cập nhật nút
         if (msg.messageType === 'SYSTEM') loadMessagesRef.current?.(convId);
       } else {
@@ -178,7 +200,7 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
   }, [activeId, loadMessages]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    bottomRef.current?.scrollIntoView?.({ behavior: 'smooth' });
   }, [messages]);
 
   useEffect(() => {
@@ -230,9 +252,10 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
     setSupportBusy(true);
     try {
       const res = await request();
+      if (activeIdRef.current !== activeId) return false;
       if (res.data?.conversation) setActiveMeta(res.data.conversation);
       await loadMessages(activeId);
-      return true;
+      return activeIdRef.current === activeId;
     } catch (e) {
       alert(e.response?.data?.message || fallbackError);
       return false;
@@ -270,7 +293,7 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
         : 'Kết thúc hỗ trợ? Ban quản lý sẽ không còn xem được cuộc trò chuyện với khách này.',
       { title: 'Kết thúc hỗ trợ' }
     );
-    if (!ok) return;
+    if (!ok || activeIdRef.current !== activeId) return;
     const done = await runSupportAction(
       () => api.put(`/messages/conversations/${activeId}/admin-support/close`),
       'Không kết thúc hỗ trợ được'
@@ -285,12 +308,13 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
   };
 
   const handleSend = async () => {
-    if (!input.trim() || !activeId || sending) return;
+    if (!input.trim() || !activeId || !activeMeta || sending) return;
     setSending(true);
     const text = input.trim();
     setInput('');
     try {
       const res = await api.post(`/messages/conversations/${activeId}/messages`, { body: text });
+      if (activeIdRef.current !== activeId) { loadConversations(); return; }
       const msg = res.data.message;
       setMessages((prev) => {
         const id = String(msg?._id || '');
@@ -300,7 +324,7 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
       loadConversations();
     } catch (e) {
       alert(e.response?.data?.message || 'Gửi thất bại');
-      setInput(text);
+      if (activeIdRef.current === activeId) setInput(current => current || text);
     } finally {
       setSending(false);
     }
@@ -337,7 +361,7 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
       <div
         className={`w-full ${listWidth} border-b sm:border-b-0 sm:border-r flex flex-col flex-1 sm:flex-none shrink-0 min-h-0 ${
           isDark ? 'border-[var(--portal-border)]' : 'border-gray-200'
-        } ${activeId && compact ? 'hidden sm:flex' : 'flex'}`}
+        } ${activeId ? 'hidden sm:flex' : 'flex'}`}
       >
         <div className={`${compact ? 'p-3' : 'p-4'} border-b flex items-center justify-between ${isDark ? 'border-[var(--portal-border)]' : 'border-gray-100'}`}>
           <div>
@@ -434,7 +458,7 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
       </div>
 
       {/* Khung chat */}
-      <div className={`flex-1 flex flex-col min-w-0 min-h-0 ${compact && !activeId ? 'hidden sm:flex' : 'flex'}`}>
+      <div className={`flex-1 flex flex-col min-w-0 min-h-0 ${!activeId ? 'hidden sm:flex' : 'flex'}`}>
         {!activeId ? (
           <div className={`flex-1 flex flex-col items-center justify-center ${textMuted} ${compact ? 'p-6' : 'p-8'}`}>
             <MessageSquare size={compact ? 36 : 48} className="opacity-20 mb-3" />
@@ -598,7 +622,7 @@ const MessagingCenter = ({ mode = 'student', theme = 'light', initialConversatio
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), handleSend())}
-                disabled={adminReadOnly}
+                disabled={!activeMeta || adminReadOnly}
                 placeholder={adminReadOnly ? 'Bấm “Tham gia hỗ trợ” để nhắn trong cuộc trò chuyện này' : 'Nhập tin nhắn...'}
                 className={`flex-1 rounded-xl ${compact ? 'px-3 py-2 text-sm' : 'px-4 py-3 text-sm'} font-medium outline-none border focus:border-[#F27124] ${
                   isDark ? 'bg-[var(--portal-input-bg)] border-[var(--portal-border)] text-white' : 'bg-gray-50 border-gray-200'

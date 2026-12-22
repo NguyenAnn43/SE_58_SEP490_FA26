@@ -165,6 +165,7 @@ describe('Quầy duyệt / từ chối đơn (UC-39 / UC-40)', () => {
     expect((await call(approval.rejectOrder, { user: ctx.owner, params: { id }, body: { reason: '' } })).statusCode).toBe(400);
     const res = await call(approval.rejectOrder, { user: ctx.owner, params: { id }, body: { reason: 'Hết nguyên liệu' } });
     expect(res.statusCode).toBe(200);
+    expect((await MenuItem.findById(ctx.dish._id)).countInStock).toBe(ctx.dish.countInStock);
     expect((await User.findById(ctx.sv._id)).walletBalance).toBe(200000);
   });
   test('VEND-09 Quầy khác không duyệt / sửa được đơn của quầy này', async () => {
@@ -198,7 +199,7 @@ describe('Cập nhật trạng thái & nhận món (UC-22 / UC-41)', () => {
     const res = await call(orders.updateOrderStatus, { user: ctx.owner, params: { id: String(order._id) }, body: { status: 'Pending' } });
     expect(res.statusCode).toBe(400);
   });
-  test('PICK-02 Nhập đúng OTP → hoàn thành đơn, trừ kho & cộng số đã bán', async () => {
+  test('PICK-02 Nhập đúng OTP → hoàn thành đơn, không trừ kho lần hai & cộng số đã bán', async () => {
     const ctx = await setup();
     const order = await approvedOrder(ctx);
     const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { otpCode: order.otpCode } });
@@ -262,6 +263,7 @@ describe('Sinh viên huỷ đơn theo chính sách hoàn tiền', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body.refundPercent).toBe(100);
     expect((await Order.findById(r.body.order._id)).status).toBe('Cancelled');
+    expect((await MenuItem.findById(ctx.dish._id)).countInStock).toBe(ctx.dish.countInStock);
     expect((await User.findById(ctx.sv._id)).walletBalance).toBe(200000);
   });
   test('ORDER-15 Không huỷ được đơn của người khác', async () => {
@@ -278,5 +280,70 @@ describe('Sinh viên huỷ đơn theo chính sách hoàn tiền', () => {
     await call(orders.verifyVendorPickup, { user: ctx.owner, body: { otpCode: order.otpCode } });
     const res = await call(orders.cancelMyOrder, { user: ctx.sv, params: { id: String(order._id) } });
     expect(res.statusCode).toBe(400);
+  });
+});
+
+describe('Stock reservations', () => {
+  test('two students competing for the last serving: only one order and debit', async () => {
+    const { sv, dish, slot } = await setup({ item: { countInStock: 1 } });
+    const other = await makeUser('student', { walletBalance: 200000 });
+    const buyers = [sv, other];
+    await Promise.all(buyers.map(user => fillCart(user, [[dish, 1]])));
+    const results = await Promise.all(buyers.map(user => placeOrder(user, dish, slot)));
+    expect(results.map(r => r.statusCode).sort()).toEqual([201, 400]);
+    expect(await Order.countDocuments()).toBe(1);
+    for (const [i, user] of buyers.entries()) {
+      expect((await User.findById(user._id)).walletBalance).toBe(results[i].statusCode === 201 ? 170000 : 200000);
+    }
+    const item = await MenuItem.findById(dish._id);
+    expect([item.countInStock, item.totalSold]).toEqual([0, 0]);
+  });
+
+  test('failed order save restores wallet and inventory', async () => {
+    const { sv, dish, slot } = await setup({ item: { countInStock: 1 } });
+    await fillCart(sv, [[dish, 1]]);
+    const save = jest.spyOn(Order.prototype, 'save').mockRejectedValueOnce(new Error('save failure'));
+    try {
+      expect((await placeOrder(sv, dish, slot)).statusCode).toBe(500);
+    } finally { save.mockRestore(); }
+    expect((await MenuItem.findById(dish._id)).countInStock).toBe(1);
+    expect((await User.findById(sv._id)).walletBalance).toBe(200000);
+  });
+
+  test('stock contention on a later item rolls back prior holds', async () => {
+    const { sv, vendor, dish, slot } = await setup();
+    const last = await makeItem(vendor, { countInStock: 1 });
+    await fillCart(sv, [[dish, 1], [last, 1]]);
+    const update = MenuItem.updateOne.bind(MenuItem);
+    const spy = jest.spyOn(MenuItem, 'updateOne').mockImplementation(async (filter, change) => {
+      if (change.$push && String(filter._id) === String(last._id)) {
+        await update({ _id: last._id }, { $set: { countInStock: 0 } });
+      }
+      return update(filter, change);
+    });
+    try {
+      const r = await placeOrder(sv, dish, slot, { selectedMenuItemIds: [String(dish._id), String(last._id)] });
+      expect(r.statusCode).toBe(400);
+      expect((await MenuItem.findById(dish._id)).countInStock).toBe(dish.countInStock);
+      expect((await User.findById(sv._id)).walletBalance).toBe(200000);
+      expect(await Order.countDocuments()).toBe(0);
+    } finally { spy.mockRestore(); }
+  });
+
+  test('expired unpaid checkout releases stock only once', async () => {
+    const { expireUnpaid } = require('../../utils/orderStock');
+    const { sv, dish, slot } = await setup({ item: { countInStock: 1 } });
+    await fillCart(sv, [[dish, 1]]);
+    const r = await placeOrder(sv, dish, slot, { paymentMethod: 'payos' });
+    expect(r.statusCode).toBe(201);
+    expect((await MenuItem.findById(dish._id)).countInStock).toBe(0);
+    await Order.updateOne({ _id: r.body.order._id }, { pickupSlotEndAt: new Date(0) });
+    await Order.updateOne({ _id: r.body.order._id }, { orderCode: 123456 });
+    await expireUnpaid(async () => ({ status: 'PAID' }));
+    expect((await MenuItem.findById(dish._id)).countInStock).toBe(0);
+    const cancelled = async () => ({ status: 'CANCELLED', amountPaid: 0 });
+    await Promise.all([expireUnpaid(cancelled), expireUnpaid(cancelled)]);
+    expect((await MenuItem.findById(dish._id)).countInStock).toBe(1);
+    expect((await Order.findById(r.body.order._id)).paymentStatus).toBe('Failed');
   });
 });

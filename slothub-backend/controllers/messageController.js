@@ -343,8 +343,9 @@ const getMessages = async (req, res) => {
 
         const messages = await Message.find({ conversation: conversation._id })
             .populate('sender', 'name email avatar role')
-            .sort({ createdAt: 1 })
+            .sort({ createdAt: -1, _id: -1 })
             .limit(200);
+        messages.reverse();
 
         res.status(200).json({
             conversation: formatConversation(

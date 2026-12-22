@@ -1,3 +1,4 @@
+const { finishStock } = require('../utils/orderStock');
 const Order = require('../models/Order');
 const Transaction = require('../models/Transaction');
 const { reverseOrderPayment } = require('../utils/settleOrderPayment');
@@ -31,6 +32,7 @@ const requestRefund = async (req, res) => {
         }
 
         try {
+            await finishStock(claimed);
             const { refundAmount } = await reverseOrderPayment(claimed, {
                 description: `Admin hoàn 100% đơn #${String(claimed._id).slice(-6)}. Lý do: ${reason}`,
             });
