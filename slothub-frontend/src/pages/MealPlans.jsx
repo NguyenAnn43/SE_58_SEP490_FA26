@@ -1,6 +1,6 @@
 import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, CalendarDays, Loader2, Package, Store, X, Clock, CheckCircle2, RotateCcw, Ban, Wallet, Info } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, ChevronRight, Utensils, CalendarDays, Loader2, Package, Store, X, Clock, CheckCircle2, RotateCcw, Ban, Wallet, Info } from 'lucide-react';
 import api from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import { appAlert, appConfirm } from '../utils/appAlert';
@@ -87,7 +87,7 @@ const BuyModal = ({ plan, rules, balance, onClose, onDone }) => {
             <h2 className="text-xl font-black text-gray-900">{plan.name}</h2>
             <p className="text-sm text-gray-500 flex items-center gap-1"><Store size={14} /> {plan.vendor?.name} · {plan.menuItem?.name}</p>
           </div>
-          <button type="button" onClick={onClose} className="p-2 rounded-full hover:bg-gray-100"><X size={20} /></button>
+          <button type="button" aria-label="Đóng" onClick={onClose} className="p-2 rounded-full hover:bg-gray-100"><X size={20} /></button>
         </div>
 
         <div className="grid sm:grid-cols-2 gap-3">
@@ -411,6 +411,112 @@ const SubscriptionCard = ({ sub, onPostpone, onSchedule, onCancel, navigate }) =
   );
 };
 
+const PlanImage = ({ src }) => {
+  const [failed, setFailed] = useState(false);
+  return src && !failed ? (
+    <img src={src} alt="" loading="lazy" onError={() => setFailed(true)}
+      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105" />
+  ) : (
+    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-orange-50 to-orange-100 text-orange-400">
+      <Utensils size={40} />
+    </div>
+  );
+};
+
+const hours = (vendor) => vendor.openTime && vendor.closeTime
+  ? <span className="inline-flex items-center gap-1.5 text-sm text-gray-600"><Clock size={15} />{vendor.openTime} – {vendor.closeTime}</span>
+  : null;
+
+const VendorCard = ({ vendor, offers, onSelect }) => {
+  const photos = [...new Set(offers.map(p => p.menuItem?.imageUrl).filter(Boolean))].slice(0, 3);
+  const types = ['week', 'month'].filter(type => offers.some(p => p.type === type));
+  return (
+    <button type="button" onClick={onSelect} aria-label={`Xem gói ăn của ${vendor.name}`}
+      className="group text-left rounded-3xl overflow-hidden bg-white border border-gray-100 shadow-sm hover:shadow-md hover:border-orange-200 transition focus-visible:ring-2 focus-visible:ring-orange-500">
+      <div className="relative h-44 grid grid-cols-3 grid-rows-2 gap-1">
+        <div className={`row-span-2 overflow-hidden ${photos.length > 1 ? 'col-span-2' : 'col-span-3'}`}>
+          <PlanImage src={photos[0]} />
+        </div>
+        {photos.slice(1).map(src => (
+          <div key={src} className={`overflow-hidden ${photos.length === 2 ? 'row-span-2' : ''}`}><PlanImage src={src} /></div>
+        ))}
+        <span className="absolute left-3 top-3 bg-white/95 text-gray-900 rounded-full px-3 py-1 text-xs font-bold shadow-sm">
+          {offers.length} gói ăn
+        </span>
+      </div>
+      <div className="p-5">
+        <h3 className="font-black text-lg text-gray-900 break-words">{vendor.name}</h3>
+        {hours(vendor)}
+        <div className="flex flex-wrap items-center gap-2 mt-3">
+          {types.map(type => <span key={type} className="bg-orange-50 text-orange-800 rounded-lg text-xs font-bold px-2.5 py-1">
+            {type === 'week' ? 'Gói tuần' : 'Gói tháng'}
+          </span>)}
+        </div>
+        <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between gap-2 text-sm text-gray-600">
+          <span>Từ <strong className="text-lg text-orange-700">{vnd(Math.min(...offers.map(p => p.quote.unitPrice)))}</strong>/bữa</span>
+          <span className="flex items-center text-orange-700 font-bold">Xem gói <ChevronRight size={18} /></span>
+        </div>
+      </div>
+    </button>
+  );
+};
+
+const VendorPlans = ({ vendor, offers, onBuy }) => {
+  const [type, setType] = useState('all');
+  const visible = offers.filter(p => type === 'all' || p.type === type);
+  return (
+    <section>
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+        <div>
+          <h2 className="text-2xl font-black text-gray-900 break-words">{vendor.name}</h2>
+          {hours(vendor)}
+        </div>
+        <div className="flex gap-2 flex-wrap" role="group" aria-label="Loại gói ăn">
+          {[['all', 'Tất cả'], ['week', 'Gói tuần'], ['month', 'Gói tháng']].map(([key, label]) => {
+            const count = key === 'all' ? offers.length : offers.filter(p => p.type === key).length;
+            return <button key={key} type="button" disabled={!count} aria-pressed={type === key} onClick={() => setType(key)}
+              className={`rounded-full px-3 py-2 font-bold text-sm border disabled:opacity-40 ${type === key ? 'bg-gray-900 border-gray-900 text-white' : 'bg-white text-gray-700 border-gray-200'}`}>
+              {label} ({count})
+            </button>;
+          })}
+        </div>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-5">
+        {visible.map(p => (
+          <article key={p._id} className="flex flex-col rounded-3xl overflow-hidden bg-white border border-gray-100 shadow-sm">
+            <div className="relative h-48">
+              <PlanImage src={p.menuItem?.imageUrl} />
+              <span className="absolute top-4 left-4 rounded-full bg-white px-3 py-1 text-sm font-bold shadow-sm">
+                {p.quote.label} · Giảm {p.quote.discountPercent}%
+              </span>
+            </div>
+            <div className="p-5 flex flex-col flex-1">
+              <h3 className="text-xl font-black text-gray-900 break-words">{p.name}</h3>
+              <p className="mt-1 font-semibold text-gray-700">{p.menuItem?.name}
+                {p.menuItem?.calories > 0 && ` · ${p.menuItem.calories} kcal/bữa`}
+              </p>
+              <p className="flex items-center gap-2 text-sm text-gray-600 mt-2">
+                <CalendarDays size={16} /> {p.quote.meals} bữa trong {p.quote.validDays} ngày
+              </p>
+              {p.description && <p className="text-sm text-gray-600 mt-3 whitespace-pre-line break-words">{p.description}</p>}
+              <div className="mt-auto pt-5">
+                <div className="border-t border-gray-100 pt-4 flex items-baseline flex-wrap gap-2">
+                  <strong className="text-2xl text-orange-700">{vnd(p.quote.total)}</strong>
+                  <del className="text-sm text-gray-500">{vnd(p.quote.retailTotal)}</del>
+                </div>
+                <p className="text-sm text-gray-700">{vnd(p.quote.unitPrice)}/bữa · <span className="font-bold text-green-700">Tiết kiệm {vnd(p.quote.saving)}</span></p>
+                <button type="button" onClick={() => onBuy(p)} className="mt-4 w-full rounded-xl py-3 text-white bg-[#D95F1B] hover:bg-orange-700 font-bold">
+                  Chọn ngày và mua gói
+                </button>
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+};
+
 /** Trang Gói ăn tuần / tháng (sinh viên) */
 const MealPlans = () => {
   const navigate = useNavigate();
@@ -421,7 +527,26 @@ const MealPlans = () => {
   const [loading, setLoading] = useState(true);
   const [buying, setBuying] = useState(null);
   const [dateModal, setDateModal] = useState(null);
-  const [tab, setTab] = useState('plans');
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'mine' ? 'mine' : 'plans';
+  const setTab = (next) => setParams(next === 'mine' ? { tab: 'mine' } : {});
+  const vendors = useMemo(() => {
+    const groups = new Map();
+    for (const plan of plans) {
+      const id = plan.vendor._id;
+      if (!groups.has(id)) groups.set(id, { vendor: plan.vendor, offers: [] });
+      groups.get(id).offers.push(plan);
+    }
+    return groups;
+  }, [plans]);
+  const selected = vendors.get(params.get('vendor'));
+  const role = user?.role;
+  const studentId = user?._id || user?.id;
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    setBuying(null);
+    setDateModal(null);
+  }, [params]);
 
   const load = useCallback(async () => {
     try {
@@ -440,11 +565,16 @@ const MealPlans = () => {
   }, []);
 
   useEffect(() => {
-    if (!user) { navigate('/login'); return; }
-    if (user.role !== 'student') { navigate('/'); return; }
-    load();
-    fetchBalance?.();
-  }, [user, navigate, load, fetchBalance]);
+    if (!role) navigate('/login');
+    else if (role !== 'student') navigate('/');
+  }, [role, navigate]);
+
+  useEffect(() => {
+    if (role === 'student') {
+      load();
+      fetchBalance?.();
+    }
+  }, [role, studentId, load, fetchBalance]);
 
   const refresh = () => { load(); fetchBalance?.(); };
 
@@ -470,10 +600,10 @@ const MealPlans = () => {
     <div className="min-h-screen bg-[#F9FAFB]">
       <div className="bg-white border-b border-gray-100 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center gap-3">
-          <button type="button" onClick={() => navigate('/')} className="p-2 rounded-full hover:bg-gray-100"><ArrowLeft size={20} /></button>
+          <button type="button" aria-label={selected ? 'Quay lại danh sách quầy' : 'Về trang chủ'} onClick={() => selected ? setTab('plans') : navigate('/')} className="p-2 rounded-full hover:bg-gray-100"><ArrowLeft size={20} /></button>
           <h1 className="text-xl font-black text-gray-900 flex items-center gap-2"><Package size={22} className="text-[#F27124]" /> Gói ăn tuần / tháng</h1>
           <div className="ml-auto flex gap-1 bg-gray-100 rounded-xl p-1">
-            <button type="button" onClick={() => setTab('plans')} className={`px-3 py-1.5 rounded-lg text-sm font-bold ${tab === 'plans' ? 'bg-white shadow text-gray-900' : 'text-gray-500'}`}>Gói đang bán</button>
+            <button type="button" onClick={() => setTab('plans')} className={`px-3 py-1.5 rounded-lg text-sm font-bold ${tab === 'plans' ? 'bg-white shadow text-gray-900' : 'text-gray-500'}`}>Chọn quầy</button>
             <button type="button" onClick={() => setTab('mine')} className={`px-3 py-1.5 rounded-lg text-sm font-bold ${tab === 'mine' ? 'bg-white shadow text-gray-900' : 'text-gray-500'}`}>Gói của tôi{activeCount ? ` (${activeCount})` : ''}</button>
           </div>
         </div>
@@ -489,30 +619,23 @@ const MealPlans = () => {
               <p className="text-lg font-black text-gray-800">Chưa có quầy nào mở bán gói</p>
               <p className="text-gray-500 mt-1">Quay lại sau nhé!</p>
             </div>
+          ) : selected ? (
+            <>
+              <button type="button" onClick={() => setTab('plans')} className="inline-flex gap-1.5 items-center mb-4 text-sm font-bold text-orange-700 hover:underline">
+                <ArrowLeft size={16} /> Tất cả quầy
+              </button>
+              <VendorPlans key={selected.vendor._id} {...selected} onBuy={setBuying} />
+            </>
           ) : (
-            <div className="grid sm:grid-cols-2 gap-4">
-              {plans.map((p) => (
-                <div key={p._id} className="bg-white rounded-3xl border border-gray-100 shadow-sm p-4 flex gap-4">
-                  <div className="w-24 h-24 rounded-2xl overflow-hidden bg-gray-100 shrink-0">
-                    {p.menuItem?.imageUrl && <img src={p.menuItem.imageUrl} alt={p.menuItem.name} className="w-full h-full object-cover" />}
-                  </div>
-                  <div className="flex-1 min-w-0 flex flex-col">
-                    <span className={`self-start text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${p.type === 'month' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>{p.quote.label} · -{p.quote.discountPercent}%</span>
-                    <p className="font-black text-gray-900 leading-tight mt-1">{p.name}</p>
-                    <p className="text-xs text-gray-500 flex items-center gap-1"><Store size={12} /> {p.vendor?.name} · {p.quote.meals} bữa {p.menuItem?.name}</p>
-                    {p.description && <p className="text-xs text-gray-400 mt-1 line-clamp-2">{p.description}</p>}
-                    <div className="mt-auto pt-2 flex items-end justify-between gap-2">
-                      <div>
-                        <p className="text-[11px] text-gray-400 line-through">{vnd(p.quote.retailTotal)}</p>
-                        <p className="text-lg font-black text-[#F27124] leading-none">{vnd(p.quote.total)}</p>
-                        <p className="text-[11px] text-green-600 font-bold">{vnd(p.quote.unitPrice)}/bữa · tiết kiệm {vnd(p.quote.saving)}</p>
-                      </div>
-                      <button type="button" onClick={() => setBuying(p)} className="bg-[#F27124] hover:bg-[#D95F1B] text-white text-sm font-black px-4 py-2 rounded-xl">Mua gói</button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <section>
+              <h2 className="text-2xl font-black text-gray-900">Chọn quầy ăn</h2>
+              <p className="mt-1 mb-5 text-sm text-gray-600">{vendors.size} quầy đang bán gói ăn · Chọn quầy để xem thực đơn và giá từng gói.</p>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                {Array.from(vendors.values(), group => (
+                  <VendorCard key={group.vendor._id} {...group} onSelect={() => setParams({ vendor: group.vendor._id })} />
+                ))}
+              </div>
+            </section>
           )
         ) : subs.length === 0 ? (
           <div className="bg-white rounded-3xl border border-gray-100 py-20 text-center">

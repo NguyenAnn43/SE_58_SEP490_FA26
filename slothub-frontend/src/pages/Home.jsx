@@ -1,6 +1,8 @@
-import React, { useState, useEffect, useContext, useMemo } from 'react';
+import React, { useState, useEffect, useContext, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom'; 
-import api from '../api/axios';
+import api, { getShared } from '../api/axios';
+import { loadHomeMenu, getMenu } from '../api/homeMenu';
+import { appAlert } from '../utils/appAlert';
 import { AuthContext } from '../context/AuthContext';
 import { ShoppingCart, Search, Trash2, Utensils, LogOut, ChevronDown, Wallet, Store, X, Minus, Plus, Receipt, UserCircle, Star, MessageSquare, Trophy, Clock, Heart, Package, Bell } from 'lucide-react';
 import BrandLogo from '../components/BrandLogo'; 
@@ -14,7 +16,7 @@ import { CART_UPDATED_EVENT } from '../components/ChatWidget';
 import PickupSlotFilter from '../components/PickupSlotFilter';
 import VendorStallFilter from '../components/VendorStallFilter';
 import NotificationBell from '../components/NotificationBell';
-import { pickDefaultSlotId, MENU_VIEW_SLOT_STORAGE_KEY } from '../utils/vendorHours';
+import { MENU_VIEW_SLOT_STORAGE_KEY } from '../utils/vendorHours';
 import { useLocale } from '../context/LocaleContext';
 import LanguageToggle from '../components/LanguageToggle';
 
@@ -104,7 +106,7 @@ const HighlightStrip = ({ title, hint, items, onAdd, onViewDetail }) => (
 );
 
 const Home = () => {
-  const { balance, user, logout, fetchBalance } = useContext(AuthContext);
+  const { balance, user, logout } = useContext(AuthContext);
   const { t, translateCategory } = useLocale();
   const navigate = useNavigate(); 
   
@@ -152,69 +154,70 @@ const Home = () => {
     else if (user?.role === 'vendor' || user?.role === 'vendor_owner') navigate('/vendor', { replace: true }); 
   }, [user, navigate]);
 
+  const studentId = user?.role === 'student' ? user._id || user.id : null;
+  const [retry, setRetry] = useState(0);
+  const [menuError, setMenuError] = useState(false);
+  const menuVersion = useRef(0);
+  const cartVersion = useRef(0);
+  const updateCart = (next) => {
+    cartVersion.current += 1;
+    setCart(next);
+  };
+
   useEffect(() => {
-    if (user && user.role !== 'student') return;
+    let active = true;
+    getShared('/vendor').then(({ data }) => {
+      if (active && Array.isArray(data)) setAllVendors(data);
+    }).catch(() => {}); // The menu itself includes vendor names.
+    return () => { active = false; };
+  }, []);
 
-    const loadData = async () => {
-      setLoading(true);
-      try {
-        const [slotsRes, vendorsRes] = await Promise.all([
-          api.get('/timeslots'),
-          api.get('/vendor'),
-        ]);
-        const slots = slotsRes.data || [];
+  useEffect(() => {
+    const version = ++menuVersion.current;
+    setLoading(true);
+    setMenuError(false);
+    loadHomeMenu(localStorage.getItem(MENU_VIEW_SLOT_STORAGE_KEY))
+      .then(({ slots, slotId, items }) => {
+        if (menuVersion.current !== version) return;
         setTimeSlots(slots);
-        setAllVendors(Array.isArray(vendorsRes.data) ? vendorsRes.data : []);
+        setSelectedSlotId(slotId);
+        setMenuItems(items);
+        if (slotId) localStorage.setItem(MENU_VIEW_SLOT_STORAGE_KEY, slotId);
+        else localStorage.removeItem(MENU_VIEW_SLOT_STORAGE_KEY);
+      })
+      .catch(() => { if (menuVersion.current === version) setMenuError(true); })
+      .finally(() => { if (menuVersion.current === version) setLoading(false); });
+    return () => { menuVersion.current += 1; };
+  }, [retry]);
 
-        let slotId = localStorage.getItem(MENU_VIEW_SLOT_STORAGE_KEY) || '';
-        if (!slots.some((s) => s._id === slotId)) {
-          slotId = pickDefaultSlotId(slots);
-        }
-        if (slotId) {
-          setSelectedSlotId(slotId);
-          localStorage.setItem(MENU_VIEW_SLOT_STORAGE_KEY, slotId);
-        }
+  useEffect(() => {
+    const version = ++cartVersion.current;
+    setCart({ items: [], totalPrice: 0, vendorOpen: true, vendorStatusMessage: '' });
+    if (!studentId) return;
+    getShared('/cart').then(({ data }) => {
+      if (version === cartVersion.current && (data?.items || data?.cart)) setCart(data.cart || data);
+    }).catch(err => console.error('Lỗi giỏ hàng:', err));
+    return () => { cartVersion.current += 1; };
+  }, [studentId]);
 
-        const menuUrl = slotId ? `/menuitems?slotId=${slotId}` : '/menuitems';
-        const menuRes = await api.get(menuUrl);
-        if (Array.isArray(menuRes.data)) setMenuItems(menuRes.data);
-      } catch (err) {
-        console.error("Lỗi tải Menu:", err);
-      }
-      try {
-        if(user?._id && user.role === 'student') { 
-            fetchBalance(); 
-            const cartRes = await api.get('/cart');
-            if (cartRes.data?.items) setCart(cartRes.data);
-            else if (cartRes.data?.cart) setCart(cartRes.data.cart);
-        }
-      } catch (err) {
-        console.error("Lỗi giỏ hàng:", err);
-      }
-      setLoading(false);
-    };
-
-    loadData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ reload khi đổi user id / ví
-  }, [user?._id, fetchBalance]);
-
-  // Thêm món từ chatbot SlotAI → cập nhật icon giỏ hàng ngay
   useEffect(() => {
     const onCartUpdated = (e) => {
-      if (e.detail?.items) setCart(e.detail);
+      if (e.detail?.items) updateCart(e.detail);
     };
     window.addEventListener(CART_UPDATED_EVENT, onCartUpdated);
     return () => window.removeEventListener(CART_UPDATED_EVENT, onCartUpdated);
   }, []);
 
   const handleSlotChange = async (slotId) => {
-    setSelectedSlotId(slotId);
-    localStorage.setItem(MENU_VIEW_SLOT_STORAGE_KEY, slotId);
+    const version = ++menuVersion.current;
     try {
-      const menuRes = await api.get(`/menuitems?slotId=${slotId}`);
-      if (Array.isArray(menuRes.data)) setMenuItems(menuRes.data);
-    } catch (err) {
-      console.error('Lỗi tải menu theo khung giờ:', err);
+      const items = await getMenu(slotId);
+      if (version !== menuVersion.current) return;
+      setSelectedSlotId(slotId);
+      localStorage.setItem(MENU_VIEW_SLOT_STORAGE_KEY, slotId);
+      setMenuItems(items);
+    } catch {
+      if (version === menuVersion.current) appAlert('Không tải được thực đơn. Vui lòng chọn lại khung giờ.', { type: 'error' });
     }
   };
 
@@ -226,7 +229,7 @@ const Home = () => {
       const id = String(item.vendor?._id || item.vendor || '');
       if (!id) return;
       if (!menuByVendor[id]) {
-        menuByVendor[id] = { hasMenu: true, isOpenInSlot: item.vendorIsOpen !== false };
+        menuByVendor[id] = { name: item.vendor?.name, isActive: item.vendor?.isActive, hasMenu: true, isOpenInSlot: item.vendorIsOpen !== false };
       } else if (item.vendorIsOpen === false) {
         menuByVendor[id].isOpenInSlot = false;
       }
@@ -261,7 +264,7 @@ const Home = () => {
     }
     try {
       const res = await api.post('/cart/add', { menuItemId, quantity: 1 });
-      setCart(res.data.cart || res.data);
+      updateCart(res.data.cart || res.data);
     } catch (err) {
       alert(err.response?.data?.message || t('home.cartError'));
     }
@@ -272,13 +275,13 @@ const Home = () => {
     if (newQuantity === 0) {
       try {
         const res = await api.delete(`/cart/remove/${menuItemId}`);
-        setCart(res.data?.cart || res.data);
+        updateCart(res.data?.cart || res.data);
       } catch (err) {}
       return;
     }
     try {
       const res = await api.post('/cart/add', { menuItemId, quantity: change });
-      setCart(res.data?.cart || res.data);
+      updateCart(res.data?.cart || res.data);
     } catch (err) {
       alert([err.response?.data?.message || t('home.qtyError'), err.response?.data?.detail].filter(Boolean).join(' '));
     }
@@ -287,7 +290,7 @@ const Home = () => {
   const handleRemoveItem = async (menuItemId) => {
     try {
       const res = await api.delete(`/cart/remove/${menuItemId}`);
-      setCart(res.data.cart || res.data);
+      updateCart(res.data.cart || res.data);
     } catch (err) {}
   };
 
@@ -391,11 +394,27 @@ const Home = () => {
     </div>
   );
 
+  if (menuError) return (
+    <div role="alert" className="min-h-screen grid place-content-center text-center gap-4 px-5">
+      <p>Chưa tải được thực đơn. Vui lòng kiểm tra kết nối.</p>
+      <button type="button" className="rounded-xl bg-orange-600 text-white font-bold p-3" onClick={() => setRetry(n => n + 1)}>Thử lại</button>
+    </div>
+  );
+
   if (loading) return (
-    <div className="flex h-screen w-full items-center justify-center bg-[#F9FAFB]">
-      <div className="flex flex-col items-center gap-4">
-        <div className="w-12 h-12 border-4 border-[#F27124] border-t-transparent rounded-full animate-spin"></div>
-        <p className="text-[#F27124] font-bold text-lg animate-pulse">{t('home.preparingMenu')}</p>
+    <div role="status" className="min-h-screen bg-gray-50">
+      <span className="sr-only">{t('home.preparingMenu')}</span>
+      <div aria-hidden="true" className="max-w-7xl mx-auto p-5 space-y-6 motion-safe:animate-pulse">
+        <div className="flex justify-between items-center gap-6">
+          <div className="w-32 h-10 rounded-xl bg-orange-100" />
+          <div className="h-11 flex-1 max-w-xl rounded-full bg-gray-200" />
+          <div className="w-11 h-11 bg-gray-200 rounded-full" />
+        </div>
+        <div className="h-16 rounded-2xl bg-gray-200" />
+        <div className="h-52 rounded-3xl bg-orange-100/60" />
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-5">
+          {[1, 2, 3, 4].map(i => <div className="rounded-3xl h-60 bg-gray-200" key={i} />)}
+        </div>
       </div>
     </div>
   );
@@ -663,7 +682,7 @@ const Home = () => {
 
           {!searchTerm && selectedCategory === CATEGORY_ALL && (
              <div className="w-full h-[240px] md:h-[280px] rounded-[2.5rem] overflow-hidden mb-10 shadow-2xl shadow-gray-200/50 relative group">
-                <img src="https://images.unsplash.com/photo-1504674900247-0877df9cc836?q=80&w=2070" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-[10s]" alt="Banner" />
+                <img src="https://images.unsplash.com/photo-1504674900247-0877df9cc836?q=80&w=1280" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-[10s]" alt="Banner" />
                 <div className="absolute inset-0 bg-gradient-to-r from-gray-900/90 via-gray-900/50 to-transparent flex flex-col justify-center px-10 md:px-16">
                     <span className="text-[10px] md:text-xs font-black text-orange-300 uppercase tracking-[0.2em] mb-2 block">SlotHub · CanTeen</span>
                     <h2 className="text-3xl md:text-4xl font-black text-white mb-3 leading-tight">{t('home.bannerTitle')} <span className="text-[#F27124]">{t('home.bannerTitleHighlight')}</span></h2>
@@ -796,7 +815,7 @@ const Home = () => {
                           {previewItems.map((p) => (
                             <img
                               key={p._id}
-                              src={p.imageUrl}
+                              loading="lazy" decoding="async" src={p.imageUrl}
                               alt={p.name}
                               className="w-11 h-11 rounded-xl object-cover border-2 border-white shadow-sm bg-gray-100"
                               onError={(e) => { e.currentTarget.style.display = 'none'; }}
@@ -988,7 +1007,7 @@ const Home = () => {
           itemId={detailItem._id}
           initialItem={detailItem}
           onClose={() => setDetailItem(null)}
-          onAddedToCart={(data) => setCart(data?.cart || data)}
+          onAddedToCart={(data) => updateCart(data?.cart || data)}
           onItemUpdated={(updated) => {
             setMenuItems((prev) =>
               prev.map((i) => (i._id === updated._id ? { ...i, rating: updated.rating, numReviews: updated.numReviews, reviews: updated.reviews } : i))

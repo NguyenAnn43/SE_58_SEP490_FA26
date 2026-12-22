@@ -60,6 +60,15 @@ describe('Thực đơn của quầy (UC-33 / UC-34)', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body[0]).toHaveProperty('vendorOpenNow');
   });
+  test('Home omits review bodies without changing the rest of the menu', async () => {
+    const { vendor } = await makeVendor();
+    await makeItem(vendor, { countInStock: 3 });
+    const full = await call(menuCtl.getAllMenuItems, {});
+    const home = await call(menuCtl.getAllMenuItems, { query: { view: 'home' } });
+    expect(full.body[0]).toHaveProperty('reviews');
+    expect(home.body[0]).not.toHaveProperty('reviews');
+    expect(home.body).toEqual(full.body.map(({ reviews, ...item }) => item));
+  });
   test('FOOD-04 Xem chi tiết 1 món', async () => {
     const { vendor } = await makeVendor();
     const dish = await makeItem(vendor, { name: 'Phở bò', calories: 450 });
