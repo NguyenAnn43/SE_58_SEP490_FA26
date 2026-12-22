@@ -12,7 +12,6 @@ import { PICKUP_SLOT_STORAGE_KEY, PICKUP_DATE_STORAGE_KEY, pickDefaultSlotId, ge
 import { useLocale } from '../context/LocaleContext';
 import { appAlert } from '../utils/appAlert';
 import LanguageToggle from '../components/LanguageToggle';
-import { PaymentResultPreviewButtons } from './PaymentResult';
 
 /** Chuẩn hóa ID quầy — đồng bộ với backend */
 const normalizeVendorId = (vendor) => {
@@ -782,9 +781,6 @@ const Checkout = () => {
                 </>
               )}
             </button>
-
-            {/* Chỉ hiện trên localhost: xem thử trang kết quả thanh toán (không trừ tiền, không tạo đơn) */}
-            <PaymentResultPreviewButtons className="mt-4" />
           </div>
         </aside>
 
