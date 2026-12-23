@@ -33,6 +33,12 @@ const approvedOrder = async (ctx) => {
   await call(approval.approveOrder, { user: ctx.owner, params: { id: String(r.body.order._id) } });
   return Order.findById(r.body.order._id);
 };
+/** Quầy duyệt rồi bấm "Sẵn sàng giao" → lúc này sinh viên mới có mã nhận món */
+const readyOrder = async (ctx) => {
+  const order = await approvedOrder(ctx);
+  await call(orders.updateOrderStatus, { user: ctx.owner, params: { id: String(order._id) }, body: { status: 'Ready' } });
+  return Order.findById(order._id);
+};
 
 describe('Giỏ hàng (UC-15 / UC-16 / UC-17)', () => {
   test('ORDER-01 Thêm món và tăng số lượng → giỏ cập nhật đúng', async () => {
@@ -201,12 +207,12 @@ describe('Cập nhật trạng thái & nhận món (UC-22 / UC-41)', () => {
   });
   test('PICK-02 Nhập đúng OTP → popup → quầy xác nhận giao → hoàn thành đơn, không trừ kho lần hai & cộng số đã bán', async () => {
     const ctx = await setup();
-    const order = await approvedOrder(ctx);
+    const order = await readyOrder(ctx);
     const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { otpCode: order.otpCode } });
     expect(res.statusCode).toBe(200);
     expect(res.body.needConfirm).toBe(true);
     expect(res.body.order.user.name).toBe(ctx.sv.name);
-    expect((await Order.findById(order._id)).status).toBe('Processing');
+    expect((await Order.findById(order._id)).status).toBe('Ready');
     const attempts = await Promise.all([confirmPickup(ctx, { otpCode: order.otpCode }), confirmPickup(ctx, { otpCode: order.otpCode })]);
     expect(attempts.map(r => r.statusCode)).toEqual([200, 200]);
     expect(attempts.filter(r => r.body.alreadyCompleted === false)).toHaveLength(1);
@@ -217,7 +223,7 @@ describe('Cập nhật trạng thái & nhận món (UC-22 / UC-41)', () => {
   });
   test('PICK-08 Quét mã QR (mã đơn) → quầy xác nhận → hoàn thành đơn + email cho sinh viên', async () => {
     const ctx = await setup();
-    const order = await approvedOrder(ctx);
+    const order = await readyOrder(ctx);
     const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: `SLOTHUB:${order._id}` } });
     expect([res.statusCode, res.body.needConfirm, res.body.method]).toEqual([200, true, 'QR']);
     const done = await confirmPickup(ctx, { qrData: `SLOTHUB:${order._id}` });
@@ -238,7 +244,7 @@ describe('Cập nhật trạng thái & nhận món (UC-22 / UC-41)', () => {
   });
   test('PICK-04 Quét lại mã đã dùng → không hoàn thành lần 2, không trừ kho lần 2', async () => {
     const ctx = await setup();
-    const order = await approvedOrder(ctx);
+    const order = await readyOrder(ctx);
     await confirmPickup(ctx, { otpCode: order.otpCode });
     const again = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: String(order._id) } });
     expect(again.body.alreadyCompleted).toBe(true);
@@ -260,7 +266,7 @@ describe('Cập nhật trạng thái & nhận món (UC-22 / UC-41)', () => {
   });
   test('VEND-03b Mã đã quá hạn → không nhận món', async () => {
     const ctx = await setup();
-    const order = await approvedOrder(ctx);
+    const order = await readyOrder(ctx);
     await Order.updateOne({ _id: order._id }, { pickupCodeExpiresAt: new Date(Date.now() - 60 * 1000) });
     const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: String(order._id) } });
     expect(res.statusCode).toBe(400);
@@ -290,7 +296,7 @@ describe('Sinh viên huỷ đơn theo chính sách hoàn tiền', () => {
   });
   test('ORDER-16 Đơn đã hoàn thành → không huỷ được', async () => {
     const ctx = await setup();
-    const order = await approvedOrder(ctx);
+    const order = await readyOrder(ctx);
     await confirmPickup(ctx, { otpCode: order.otpCode });
     const res = await call(orders.cancelMyOrder, { user: ctx.sv, params: { id: String(order._id) } });
     expect(res.statusCode).toBe(400);
@@ -374,25 +380,59 @@ const doneMails = async (order, wait = true) => {
   return find();
 };
 
-test('PICK-10 Quét mã chỉ mở popup: chưa giao món, chưa gửi email; giao thủ công không qua quét bị chặn', async () => {
+test('PICK-13 Đơn mới "Đang làm" (quầy chưa bấm Sẵn sàng) → quét không giao được món', async () => {
   const ctx = await setup();
   const order = await approvedOrder(ctx);
+  const id = String(order._id);
+  for (const body of [{ qrData: id }, { otpCode: order.otpCode }, { qrData: id, confirm: true }]) {
+    const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.message).toMatch(/chưa sẵn sàng/i);
+  }
+  expect((await Order.findById(id)).status).toBe('Processing');
+  expect((await MenuItem.findById(ctx.dish._id)).totalSold).toBe(0);
+});
+
+test('PICK-14 Duyệt đơn chưa có mã; bấm Sẵn sàng mới hiện OTP + gửi email mã nhận món', async () => {
+  const ctx = await setup();
+  sendEmail.mockClear();
+  const order = await approvedOrder(ctx);
+  const code = String(order._id).slice(-6).toUpperCase();
+  const codeMails = () => sendEmail.mock.calls.map(([m]) => m).filter(m => /mã nhận món/i.test(m.subject || '') && m.subject.includes(code));
+  await new Promise(r => setTimeout(r, 100));
+  expect(codeMails()).toHaveLength(0);
+  let mine = await call(orders.getMyOrders, { user: ctx.sv });
+  expect(mine.body.find(o => String(o._id) === String(order._id)).otpCode).toBeUndefined();
+
+  await call(orders.updateOrderStatus, { user: ctx.owner, params: { id: String(order._id) }, body: { status: 'Ready' } });
+  for (let i = 0; i < 50 && !codeMails().length; i += 1) await new Promise(r => setTimeout(r, 20));
+  const [mail] = codeMails();
+  expect(mail.email).toBe(ctx.sv.email);
+  expect(mail.subject).toContain('đã sẵn sàng');
+  expect(mail.html).toContain(order.otpCode);
+  mine = await call(orders.getMyOrders, { user: ctx.sv });
+  expect(mine.body.find(o => String(o._id) === String(order._id)).otpCode).toBe(order.otpCode);
+});
+
+test('PICK-10 Quét mã chỉ mở popup: chưa giao món, chưa gửi email; giao thủ công không qua quét bị chặn', async () => {
+  const ctx = await setup();
+  const order = await readyOrder(ctx);
   const id = String(order._id);
   const manual = await call(orders.updateOrderStatus, { user: ctx.owner, params: { id }, body: { status: 'Completed' } });
   expect(manual.statusCode).toBe(409);
   const preview = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: id } });
   expect(preview.body.needConfirm).toBe(true);
-  expect((await Order.findById(id)).status).toBe('Processing');
+  expect((await Order.findById(id)).status).toBe('Ready');
   expect((await MenuItem.findById(ctx.dish._id)).totalSold).toBe(0);
   expect(await doneMails(order, false)).toHaveLength(0);
   const otherOwner = (await makeVendor()).owner;
   expect((await call(orders.verifyVendorPickup, { user: otherOwner, body: { qrData: id, confirm: true } })).statusCode).toBe(403);
-  expect((await Order.findById(id)).status).toBe('Processing');
+  expect((await Order.findById(id)).status).toBe('Ready');
 });
 
 test('PICK-11 Đơn bị huỷ trong lúc popup đang mở → bấm xác nhận không giao được', async () => {
   const ctx = await setup();
-  const order = await approvedOrder(ctx);
+  const order = await readyOrder(ctx);
   const id = String(order._id);
   await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: id } });
   await Order.updateOne({ _id: id }, { status: 'Cancelled' });
@@ -404,7 +444,7 @@ test('PICK-11 Đơn bị huỷ trong lúc popup đang mở → bấm xác nhận
 
 test('PICK-12 Gửi email lỗi vẫn giao món thành công (email không chặn quầy)', async () => {
   const ctx = await setup();
-  const order = await approvedOrder(ctx);
+  const order = await readyOrder(ctx);
   const id = String(order._id);
   sendEmail.mockImplementationOnce(async () => { throw new Error('offline'); });
   const spy = jest.spyOn(console, 'error').mockImplementation(() => {});

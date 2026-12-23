@@ -346,8 +346,8 @@ const Checkout = () => {
 
       await appAlert(
         orderCount > 1
-          ? `Đã đặt ${orderCount} đơn tại ${orderCount} quầy! Mã QR/OTP đã gửi về email và có trong mục Đơn hàng.`
-          : 'Đặt hàng thành công! Mã QR/OTP đã gửi về email và có trong mục Đơn hàng.',
+          ? `Đã đặt ${orderCount} đơn tại ${orderCount} quầy! Khi quầy làm xong, mã QR/OTP nhận món sẽ gửi về email và hiện trong mục Đơn hàng.`
+          : 'Đặt hàng thành công! Khi quầy làm xong, mã QR/OTP nhận món sẽ gửi về email và hiện trong mục Đơn hàng.',
         { type: 'success', title: 'Đặt hàng thành công' }
       );
       await fetchBalance();

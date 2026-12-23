@@ -137,7 +137,7 @@ const ChatWidget = () => {
         `• Trạng thái đơn: ${STATUS_LABEL[first.status] || first.status} · ${PAYMENT_STATUS_LABEL[first.paymentStatus] || first.paymentStatus}`,
       ];
       if (view.totalCalories != null) lines.push(`• Tổng calo ước tính: ${view.totalCalories} kcal`);
-      lines.push('Mã QR/OTP nhận món có trong mục **Đơn hàng** và đã gửi về email của bạn.');
+      lines.push('Khi quầy báo đơn **sẵn sàng**, mã QR/OTP nhận món sẽ hiện trong mục **Đơn hàng** và gửi về email của bạn.');
       addAi(lines.join('\n'), { goOrders: true });
 
       fetchBalance?.();

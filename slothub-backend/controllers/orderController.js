@@ -2,6 +2,7 @@ const { previewPickup, completePickup } = require('./pickupConfirmation');
 const Order = require('../models/Order');
 const { reserveGroups, finishStock, InsufficientStock } = require('../utils/orderStock');
 const { flushStockAlerts } = require('../utils/menuStock');
+const { sendPickupEmail } = require('../utils/pickupEmail');
 const Transaction = require('../models/Transaction');
 const User = require('../models/User');
 const Cart = require('../models/Cart');
@@ -47,6 +48,38 @@ const parseOrderIdFromQr = (raw) => {
         return match[0];
     }
     return null;
+};
+
+/** Sinh viên chỉ thấy OTP nhận món khi quầy đã bấm "Sẵn sàng giao" */
+const PICKUP_CODE_VISIBLE = ['Ready', 'Completed'];
+const hidePickupCodeUntilReady = (order) => {
+    const plain = order.toObject ? order.toObject() : { ...order };
+    if (!PICKUP_CODE_VISIBLE.includes(plain.status)) delete plain.otpCode;
+    return plain;
+};
+
+/** Gửi email mã QR + OTP khi đơn chuyển sang Sẵn sàng; gom các đơn Sẵn sàng khác của SV tại quầy cùng khung giờ */
+const emailReadyPickupCode = (order, vendor) => {
+    const sameSlot = order.pickupSlotStartAt ? { pickupSlotStartAt: order.pickupSlotStartAt } : { pickupSlot: order.pickupSlot };
+    Order.find({ user: order.user, vendor: order.vendor, status: 'Ready', paymentStatus: 'Paid', ...sameSlot })
+        .populate('user', 'name email')
+        .populate('items.menuItem', 'name price imageUrl')
+        .then(async (list) => {
+            list.sort((a, b) => (String(b._id) === String(order._id)) - (String(a._id) === String(order._id)));
+            const student = list[0]?.user;
+            if (!student?.email) return;
+            const vendorName = vendor?.name || 'Quầy căng tin';
+            const code = shortOrderCode(order._id);
+            await sendPickupEmail({
+                user: student, orders: list, vendorNames: { [String(order.vendor)]: vendorName }, approved: true,
+                subject: `🍱 [SlotHub] Đơn ${code} tại ${vendorName} đã sẵn sàng — mã nhận món`,
+                headline: `<strong>${vendorName}</strong> đã chuẩn bị xong đơn — mời bạn đến quầy nhận món!`,
+                intro: list.length > 1
+                    ? `Bạn có <strong>${list.length} đơn</strong> đã sẵn sàng tại quầy này cùng khung giờ. <strong>Mỗi đơn có mã QR / OTP riêng</strong> — đưa đủ mã khi nhận món.`
+                    : 'Đưa mã QR hoặc đọc OTP dưới đây cho quầy khi nhận món. Bạn cũng xem lại được trong app mục <strong>Đơn hàng</strong>.',
+            });
+        })
+        .catch((err) => console.error('[ReadyPickupEmail]', String(order._id), err.message));
 };
 
 /** Mã đơn ngắn như trên app sinh viên, VD "#3628E7" */
@@ -523,7 +556,7 @@ const updateOrderStatus = async (req, res) => {
             // Chủ quầy chỉ đi theo luồng: (Duyệt) → Đang làm → Sẵn sàng → Hoàn thành.
             // Duyệt/Từ chối dùng API riêng (bắt buộc lý do khi từ chối); không huỷ tuỳ ý đơn đã nhận.
             const VENDOR_TRANSITIONS = {
-                Processing: ['Ready', 'Completed'],
+                Processing: ['Ready'],
                 Ready: ['Completed'],
             };
             if (order.status === 'Pending') {
@@ -594,6 +627,8 @@ const updateOrderStatus = async (req, res) => {
                 type: 'ORDER_READY',
                 orderId: order._id
             });
+            // Đơn sẵn sàng → giờ mới gửi email mã QR + OTP (không chặn response)
+            emailReadyPickupCode(order, readyVendor);
         }
         res.status(200).json({ message: 'Cập nhật thành công', order });
     } catch (error) {
@@ -668,8 +703,10 @@ const verifyVendorPickup = async (req, res) => {
         if (order.status === 'Rejected') {
             return res.status(400).json({ message: 'Đơn đã bị từ chối, không thể giao món.' });
         }
-        const pickupAllowed = ['Processing', 'Ready'];
-        if (!pickupAllowed.includes(order.status)) {
+        if (order.status === 'Processing') {
+            return res.status(400).json({ message: 'Đơn chưa sẵn sàng — bấm "Sẵn sàng giao" khi đã làm xong món rồi mới giao cho sinh viên.' });
+        }
+        if (order.status !== 'Ready') {
             return res.status(400).json({ message: `Trạng thái đơn không hợp lệ: ${order.status}` });
         }
 
@@ -697,7 +734,7 @@ const getMyOrders = async (req, res) => {
             .populate('vendor', 'name')
             .populate('items.menuItem', 'name price imageUrl')
             .sort({ createdAt: -1 });
-        res.status(200).json(orders);
+        res.status(200).json(orders.map(hidePickupCodeUntilReady));
     } catch (error) {
         res.status(500).json({ message: 'Lỗi lấy đơn hàng', error: error.message });
     }
