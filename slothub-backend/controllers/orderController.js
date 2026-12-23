@@ -3,6 +3,7 @@ const Order = require('../models/Order');
 const { reserveGroups, finishStock, InsufficientStock } = require('../utils/orderStock');
 const { flushStockAlerts } = require('../utils/menuStock');
 const { sendPickupEmail } = require('../utils/pickupEmail');
+const { deliverEmail } = require('../utils/emailDelivery');
 const Transaction = require('../models/Transaction');
 const User = require('../models/User');
 const Cart = require('../models/Cart');
@@ -70,14 +71,14 @@ const emailReadyPickupCode = (order, vendor) => {
             if (!student?.email) return;
             const vendorName = vendor?.name || 'Quầy căng tin';
             const code = shortOrderCode(order._id);
-            await sendPickupEmail({
+            await deliverEmail(() => sendPickupEmail({
                 user: student, orders: list, vendorNames: { [String(order.vendor)]: vendorName }, approved: true,
                 subject: `🍱 [SlotHub] Đơn ${code} tại ${vendorName} đã sẵn sàng — mã nhận món`,
                 headline: `<strong>${vendorName}</strong> đã chuẩn bị xong đơn — mời bạn đến quầy nhận món!`,
                 intro: list.length > 1
                     ? `Bạn có <strong>${list.length} đơn</strong> đã sẵn sàng tại quầy này cùng khung giờ. <strong>Mỗi đơn có mã QR / OTP riêng</strong> — đưa đủ mã khi nhận món.`
                     : 'Đưa mã QR hoặc đọc OTP dưới đây cho quầy khi nhận món. Bạn cũng xem lại được trong app mục <strong>Đơn hàng</strong>.',
-            });
+            }), { kind: 'PICKUP_CODE_READY', to: student.email, orderId: order._id });
         })
         .catch((err) => console.error('[ReadyPickupEmail]', String(order._id), err.message));
 };
