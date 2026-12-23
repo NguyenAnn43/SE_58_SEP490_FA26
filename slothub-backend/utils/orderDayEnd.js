@@ -42,15 +42,16 @@ const compensationAmount = (orderTotal) => {
 };
 
 /** Đơn có ngày nhận đã kết thúc (trước 00:00 hôm nay, giờ VN) và còn trong khoảng xử lý */
-const pastDayFilter = (now) => {
+const pastDayFilter = (now, lookbackDays = LOOKBACK_DAYS) => {
     const todayStart = vnDayStart(now);
-    return { pickupSlotEndAt: { $lt: todayStart, $gte: new Date(todayStart.getTime() - LOOKBACK_DAYS * DAY_MS) } };
+    return { pickupSlotEndAt: { $lt: todayStart, $gte: new Date(todayStart.getTime() - lookbackDays * DAY_MS) } };
 };
 
 /** req giả để dùng lại notifyStudent / notifyAdmin (chúng lấy io qua req.app.get('socketio')) */
 const reqFor = (io) => (io ? { app: { get: () => io } } : null);
 
-const notifyVendor = async (io, order, { title, message }) => {
+const notifyVendor = async (io, order, { title, message }, opts = {}) => {
+    if (opts.notify === false) return;
     try {
         const { notifyVendorOrderExpired } = require('./vendorNotify');
         await notifyVendorOrderExpired(io, order, { title, message });
@@ -83,7 +84,7 @@ const issueCompensationVoucher = async (order, now = new Date()) => {
 };
 
 // ---------- 1) Sẵn sàng nhưng không đến lấy ----------
-const expireUncollectedOrder = async (id, now, io) => {
+const expireUncollectedOrder = async (id, now, io, opts = {}) => {
     const reason = 'Không đến nhận món trong ngày — đơn tự huỷ, không hoàn tiền';
     const order = await Order.findOneAndUpdate(
         { _id: id, status: 'Ready', 'pickupRequest.state': { $ne: 'confirmed' } },
@@ -97,6 +98,7 @@ const expireUncollectedOrder = async (id, now, io) => {
     // Món đã làm xong → tính là đã bán (không trả lại số lượng)
     await finishStock(order, true);
     await logOrderStatus({ orderId: order._id, fromStatus: 'Ready', toStatus: 'Cancelled', changedByRole: 'system', note: reason });
+    if (opts.notify === false) return true;
     const vendor = await Vendor.findById(order.vendor).select('name');
     await notifyStudent(reqFor(io), {
         userId: order.user,
@@ -136,9 +138,11 @@ const REFUND_KINDS = {
     },
 };
 
-const refundExpiredOrder = async (id, now, io, kind = 'processing') => {
+/** opts.voucher = false: không tặng voucher; opts.notify = false: không gửi thông báo (dọn dữ liệu cũ) */
+const refundExpiredOrder = async (id, now, io, kind = 'processing', opts = {}) => {
     const K = REFUND_KINDS[kind];
-    const reason = K.reason;
+    const giveVoucher = K.voucher && opts.voucher !== false;
+    const reason = giveVoucher || !K.voucher ? K.reason : K.reason.replace(' + tặng voucher', '');
     const claimed = await Order.findOneAndUpdate(
         { _id: id, ...K.filter, paymentStatus: 'Paid', refundStatus: { $nin: ['PROCESSING', 'SUCCESS'] },
             'pickupRequest.state': { $ne: 'confirmed' } },
@@ -178,7 +182,7 @@ const refundExpiredOrder = async (id, now, io, kind = 'processing') => {
     }
 
     let voucher = null;
-    if (K.voucher) {
+    if (giveVoucher) {
         try {
             voucher = await issueCompensationVoucher(claimed, now);
             await Order.updateOne({ _id: claimed._id }, { $set: { compensationVoucherCode: voucher.code } });
@@ -191,6 +195,7 @@ const refundExpiredOrder = async (id, now, io, kind = 'processing') => {
         metadata: { kind, refundAmount, voucherCode: voucher?.code || null },
     });
 
+    if (opts.notify === false) return true;
     const vendor = await Vendor.findById(claimed.vendor).select('name');
     const voucherText = voucher
         ? ` Kèm voucher ${voucher.code} giảm ${vnd(voucher.discountAmount)} tại ${vendor?.name || 'quầy'} (dùng đến ${voucher.expiresAt.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}) để xin lỗi bạn.`
@@ -210,17 +215,18 @@ const refundExpiredOrder = async (id, now, io, kind = 'processing') => {
 };
 
 /** Một lượt xử lý; trả về số đơn đã huỷ / hoàn tiền */
-const runDayEnd = async ({ now = new Date(), io = null } = {}) => {
-    const past = pastDayFilter(now);
+const runDayEnd = async ({ now = new Date(), io = null, lookbackDays = LOOKBACK_DAYS, voucher = true, notify = true } = {}) => {
+    const past = pastDayFilter(now, lookbackDays);
+    const opts = { voucher, notify };
     const result = { expired: 0, refunded: 0, unapproved: 0 };
     for await (const o of Order.find({ status: 'Ready', ...past }).select('_id')) {
-        try { if (await expireUncollectedOrder(o._id, now, io)) result.expired += 1; } catch (e) { console.error('[orderDayEnd] Ready', o._id, e.message); }
+        try { if (await expireUncollectedOrder(o._id, now, io, opts)) result.expired += 1; } catch (e) { console.error('[orderDayEnd] Ready', o._id, e.message); }
     }
     for await (const o of Order.find({ status: 'Processing', paymentStatus: 'Paid', ...past }).select('_id')) {
-        try { if (await refundExpiredOrder(o._id, now, io, 'processing')) result.refunded += 1; } catch (e) { console.error('[orderDayEnd] Processing', o._id, e.message); }
+        try { if (await refundExpiredOrder(o._id, now, io, 'processing', opts)) result.refunded += 1; } catch (e) { console.error('[orderDayEnd] Processing', o._id, e.message); }
     }
     for await (const o of Order.find({ status: 'Pending', approvalStatus: 'PENDING', paymentStatus: 'Paid', ...past }).select('_id')) {
-        try { if (await refundExpiredOrder(o._id, now, io, 'unapproved')) result.unapproved += 1; } catch (e) { console.error('[orderDayEnd] Pending', o._id, e.message); }
+        try { if (await refundExpiredOrder(o._id, now, io, 'unapproved', opts)) result.unapproved += 1; } catch (e) { console.error('[orderDayEnd] Pending', o._id, e.message); }
     }
     return result;
 };
@@ -244,6 +250,6 @@ const startOrderDayEnd = (io) => {
 };
 
 module.exports = {
-    runDayEnd, startOrderDayEnd, compensationAmount, issueCompensationVoucher,
+    runDayEnd, startOrderDayEnd, pastDayFilter, compensationAmount, issueCompensationVoucher,
     LOOKBACK_DAYS, VOUCHER_PERCENT, VOUCHER_MIN, VOUCHER_MAX, VOUCHER_VALID_DAYS,
 };
