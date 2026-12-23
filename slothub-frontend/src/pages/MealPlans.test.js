@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
 import api from '../api/axios';
@@ -9,6 +9,13 @@ jest.mock('react-router-dom', () => {
   return jest.requireActual('react-router');
 }, { virtual: true });
 jest.mock('../api/axios', () => ({ get: jest.fn(), post: jest.fn() }));
+const mockSocketHandlers = {};
+jest.mock('../utils/socket', () => ({
+  connectUserSocket: () => ({
+    on: (ev, fn) => { mockSocketHandlers[ev] = fn; },
+    off: (ev) => { delete mockSocketHandlers[ev]; },
+  }),
+}));
 
 const plan = (id, name, type, vendor) => ({
   _id: id, name, type, vendor: { _id: vendor, name: vendor, openTime: '08:00', closeTime: '17:00' },
@@ -56,4 +63,28 @@ test('groups offers by vendor, filters by duration, opens checkout and returns t
 test('shows an empty state when no vendors sell plans', async () => {
   setup([]);
   expect(await screen.findByText('Chưa có quầy nào mở bán gói')).toBeInTheDocument();
+});
+
+test('lịch gói tự cập nhật "Đã nhận món" khi quầy xác nhận giao (realtime, không cần tải lại)', async () => {
+  window.scrollTo = jest.fn();
+  const today = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  const sub = (orderStatus) => [{
+    _id: 's1', status: 'ACTIVE', planName: 'Gói tháng Phở', planType: 'month', menuItemName: 'Phở', vendorName: 'Phở HN',
+    mealsCount: 20, unitPrice: 40500, totalPaid: 810000, freePostpones: 3, postponesUsed: 0, slotStart: '00:00', slotEnd: '23:59',
+    validFrom: today, validUntil: today, finalDate: today,
+    summary: { ordered: 1, scheduled: 0, unscheduled: 0, refunded: 0, freePostponesLeft: 3, postponePenaltyPerMeal: 4500, earliestDate: today, today },
+    meals: [{ _id: 'm1', date: today, status: 'ORDERED', order: 'o1', orderStatus, autoMovedCount: 0 }],
+  }];
+  let current = 'Ready';
+  api.get.mockImplementation(async (path) => ({ data: path === '/meal-plans'
+    ? { plans: [], rules: { earliestDate: today, types: {} } } : sub(current) }));
+  render(<MemoryRouter initialEntries={['/meal-plans?tab=mine']}>
+    <AuthContext.Provider value={{ user: { role: 'student', _id: 'student' }, balance: 200000 }}>
+      <MealPlans />
+    </AuthContext.Provider>
+  </MemoryRouter>);
+  expect((await screen.findAllByTitle(/Sẵn sàng · đến lấy/)).length).toBeGreaterThan(0);
+  current = 'Completed';
+  await act(async () => { mockSocketHandlers.student_notification({ type: 'ORDER_COMPLETED', orderId: 'o1' }); });
+  await waitFor(() => expect(screen.getAllByTitle(/Đã nhận món/).length).toBeGreaterThan(0));
 });

@@ -32,7 +32,7 @@ const handle = (fn) => async (req, res) => {
 };
 
 /** Thông tin hiển thị kèm theo cho một gói đã mua */
-const decorateSub = (sub, now = new Date()) => {
+const decorateSub = (sub, now = new Date(), orderStatus = new Map()) => {
     const s = typeof sub.toObject === 'function' ? sub.toObject() : sub;
     const count = (st) => s.meals.filter((m) => m.status === st).length;
     return {
@@ -49,6 +49,8 @@ const decorateSub = (sub, now = new Date()) => {
         },
         meals: s.meals.map((m) => ({
             ...m,
+            // Trạng thái đơn của bữa đã tạo đơn: Processing / Ready / Completed / Cancelled (để lịch hiện "Đã nhận món")
+            orderStatus: m.order ? orderStatus.get(String(m.order)) || null : null,
             canPostpone: s.status === 'ACTIVE' && m.status === 'SCHEDULED' && R.isSchedulable(m.date, now),
             postponeDeadline: m.status === 'SCHEDULED' && m.date ? R.cutoffFor(m.date) : null,
         })),
@@ -109,7 +111,10 @@ const mySubscriptions = handle(async (req, res) => {
     if (!requireStudent(req, res)) return;
     const subs = await MealPlanSubscription.find({ user: req.user._id }).sort({ status: 1, createdAt: -1 }).limit(50);
     const now = new Date();
-    res.json(subs.map((s) => decorateSub(s, now)));
+    const orderIds = subs.flatMap((s) => s.meals.filter((m) => m.order).map((m) => m.order));
+    const orders = orderIds.length ? await Order.find({ _id: { $in: orderIds } }).select('status').lean() : [];
+    const orderStatus = new Map(orders.map((o) => [String(o._id), o.status]));
+    res.json(subs.map((s) => decorateSub(s, now, orderStatus)));
 });
 
 /** [POST] /api/meal-plans/subscriptions/:id/meals/:mealId/postpone  { newDate? } */

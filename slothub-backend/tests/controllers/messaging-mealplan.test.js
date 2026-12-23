@@ -332,6 +332,22 @@ test('PLAN-17 Quầy mở cả ngày (00:00–00:00) → gói nhận tới 23:59
     expect((await MealPlanSubscription.findById(subscription._id)).slotEnd).toBe('23:59');
     expect(await svc.fixAllDayPickupEnd()).toBe(0);
   });
+test('PLAN-19 Lịch gói của sinh viên hiện trạng thái đơn bữa: Đang làm → Sẵn sàng → Đã nhận món', async () => {
+    const ctx = await setupPlan();
+    await buy(ctx);
+    await svc.generateDueMeals({ now: new Date(Date.parse(`${ctx.today}T12:00:00+07:00`)) });
+    const order = await Order.findOne({ user: ctx.sv._id });
+    const statusOf = async () => {
+      const res = await call(planCtl.mySubscriptions, { user: ctx.sv });
+      return res.body[0].meals.find((m) => String(m.order) === String(order._id)).orderStatus;
+    };
+    expect(await statusOf()).toBe('Processing');
+    await call(planCtl.vendorMarkReady, { user: ctx.owner, body: { orderIds: [String(order._id)] } });
+    expect(await statusOf()).toBe('Ready');
+    await call(orderCtl.verifyVendorPickup, { user: ctx.owner, body: { qrData: String(order._id), confirm: true } });
+    expect(await statusOf()).toBe('Completed');
+  });
 });
+
 
 
