@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Camera, X, Loader2, ImagePlus, Search, Sparkles, Store, Star } from 'lucide-react';
+import { Camera, X, Loader2, ImagePlus, Search, Sparkles, Store, Star, SwitchCamera, Aperture } from 'lucide-react';
 import api from '../api/axios';
 import FoodDetailModal from './FoodDetailModal';
 
@@ -32,13 +32,24 @@ const makeThumbnail = (img, maxSide = 384, maxChars = 90000) => {
   return data;
 };
 
+/** Trình duyệt mở được camera trực tiếp (cần HTTPS hoặc localhost) */
+const canUseLiveCamera = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+
+/** Lời nhắn dễ hiểu cho lỗi mở camera */
+const cameraErrorText = (err) => {
+  if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') return 'Bạn chưa cho phép dùng camera. Bấm biểu tượng 🔒 / camera trên thanh địa chỉ để cho phép, rồi thử lại — hoặc chọn ảnh có sẵn.';
+  if (err?.name === 'NotFoundError' || err?.name === 'OverconstrainedError') return 'Không tìm thấy camera trên thiết bị này — bạn chọn ảnh có sẵn nhé.';
+  if (err?.name === 'NotReadableError') return 'Camera đang được ứng dụng khác dùng. Tắt ứng dụng đó rồi thử lại.';
+  return 'Không mở được camera — bạn chọn ảnh có sẵn nhé.';
+};
+
 /**
  * Nút 📷 trong ô tìm kiếm: khách chụp / chọn ảnh món ăn → POST /api/image-search/identify-ai
  * → Gemini nhận dạng món + các món giống nhất trong thực đơn.
  */
 const ImageSearchButton = ({ onSearchText, className = '' }) => {
   const [open, setOpen] = useState(false);
-  const [stage, setStage] = useState('pick'); // pick | loading | result | error
+  const [stage, setStage] = useState('pick'); // pick | camera | loading | result | error
   const [status, setStatus] = useState('');
   const [preview, setPreview] = useState('');
   const [result, setResult] = useState(null);
@@ -48,11 +59,78 @@ const ImageSearchButton = ({ onSearchText, className = '' }) => {
   const fileRef = useRef(null);
   const cameraRef = useRef(null);
   const runIdRef = useRef(0);
+  // Camera trực tiếp (getUserMedia): xem trước → bấm Chụp → lấy khung hình gửi đi nhận dạng
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const [stream, setStream] = useState(null);
+  const [facing, setFacing] = useState('environment');
+  const [cameraCount, setCameraCount] = useState(0);
+  const [cameraError, setCameraError] = useState('');
+  const [cameraReady, setCameraReady] = useState(false);
+
+  const stopCamera = () => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    setStream(null);
+    setCameraReady(false);
+  };
+
+  const startCamera = async (mode = facing) => {
+    setCameraError('');
+    // Trình duyệt không hỗ trợ camera trực tiếp → dùng ô chọn file có capture (điện thoại mở app camera)
+    if (!canUseLiveCamera()) { cameraRef.current?.click(); return; }
+    stopCamera();
+    setFacing(mode);
+    setStage('camera');
+    const runId = ++runIdRef.current;
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: mode }, width: { ideal: 1280 }, height: { ideal: 960 } },
+        audio: false,
+      });
+      if (runId !== runIdRef.current) { s.getTracks().forEach((t) => t.stop()); return; }
+      streamRef.current = s;
+      setStream(s);
+      const devices = await navigator.mediaDevices.enumerateDevices?.().catch(() => []) || [];
+      setCameraCount(devices.filter((d) => d.kind === 'videoinput').length);
+    } catch (err) {
+      if (runId !== runIdRef.current) return;
+      setCameraError(cameraErrorText(err));
+    }
+  };
+
+  // Gắn luồng camera vào <video> khi đã hiện khung xem trước
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !stream) return;
+    v.srcObject = stream;
+    const p = v.play?.();
+    if (p?.catch) p.catch(() => {});
+  }, [stream, stage]);
+
+  // Tắt camera khi rời component
+  useEffect(() => () => streamRef.current?.getTracks().forEach((t) => t.stop()), []);
+
+  const capturePhoto = () => {
+    const v = videoRef.current;
+    if (!v || !v.videoWidth) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = v.videoWidth;
+    canvas.height = v.videoHeight;
+    canvas.getContext('2d').drawImage(v, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob((blob) => {
+      stopCamera();
+      if (!blob) { setStage('error'); setError('Không chụp được ảnh, bạn thử lại nhé!'); return; }
+      analyze(new File([blob], 'chup-mon-an.jpg', { type: 'image/jpeg' }));
+    }, 'image/jpeg', 0.9);
+  };
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
   const reset = () => {
     runIdRef.current += 1;
+    stopCamera();
+    setCameraError('');
     setStage('pick');
     setResult(null);
     setError('');
@@ -93,7 +171,11 @@ const ImageSearchButton = ({ onSearchText, className = '' }) => {
     }
   };
 
-  const onFiles = (files) => analyze(files?.[0]);
+  const onFiles = (files) => {
+    if (!files?.[0]) return;
+    stopCamera();
+    analyze(files[0]);
+  };
 
   const ai = result?.ai;
   const aiOk = !!(ai?.isFood && ai?.dishName);
@@ -137,7 +219,7 @@ const ImageSearchButton = ({ onSearchText, className = '' }) => {
                 <p className="font-bold text-gray-700">Kéo thả ảnh vào đây</p>
                 <p className="text-sm text-gray-500 mb-5">hoặc</p>
                 <div className="flex flex-wrap justify-center gap-3">
-                  <button type="button" onClick={() => cameraRef.current?.click()} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r from-[#F27124] to-[#ff985e] text-white font-black text-sm shadow-md">
+                  <button type="button" onClick={() => startCamera()} className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r from-[#F27124] to-[#ff985e] text-white font-black text-sm shadow-md">
                     <Camera size={16} /> Chụp ảnh
                   </button>
                   <button type="button" onClick={() => fileRef.current?.click()} className="flex items-center gap-2 px-5 py-2.5 rounded-full border-2 border-[#F27124] text-[#F27124] font-black text-sm">
@@ -147,6 +229,69 @@ const ImageSearchButton = ({ onSearchText, className = '' }) => {
               </div>
               <p className="mt-4 text-[11px] text-gray-400">Ảnh thu nhỏ được gửi tới Gemini (Google) để nhận dạng món, SlotHub không lưu ảnh của bạn.</p>
             </>
+          )}
+
+          {stage === 'camera' && (
+            <div className="flex flex-col items-center">
+              <div className="relative w-full max-w-md aspect-[4/3] rounded-3xl overflow-hidden bg-gray-900 shadow-inner">
+                {!cameraError && (
+                  <video
+                    ref={videoRef}
+                    data-testid="camera-preview"
+                    autoPlay
+                    playsInline
+                    muted
+                    onLoadedData={() => setCameraReady(true)}
+                    className={`w-full h-full object-cover ${facing === 'user' ? '-scale-x-100' : ''}`}
+                  />
+                )}
+                {!cameraError && !cameraReady && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center text-white/80 text-sm font-bold gap-2">
+                    <Loader2 size={28} className="animate-spin" /> Đang mở camera...
+                  </div>
+                )}
+                {cameraError && (
+                  <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center text-center p-6 gap-3">
+                    <Camera size={32} className="text-white/60" />
+                    <p className="text-sm text-white font-bold">{cameraError}</p>
+                  </div>
+                )}
+                {!cameraError && cameraReady && (
+                  <div className="pointer-events-none absolute inset-6 border-2 border-white/60 rounded-2xl" aria-hidden="true" />
+                )}
+              </div>
+              <p className="text-xs text-gray-500 mt-3 text-center">Để món ăn nằm trong khung, đủ sáng rồi bấm <b>Chụp</b>.</p>
+              <div className="flex items-center justify-center gap-3 mt-4">
+                <button type="button" onClick={reset} className="px-4 py-2.5 rounded-full border border-gray-200 text-gray-600 font-bold text-sm">Huỷ</button>
+                {!cameraError ? (
+                  <button
+                    type="button"
+                    onClick={capturePhoto}
+                    disabled={!cameraReady}
+                    aria-label="Chụp"
+                    className="flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-[#F27124] to-[#ff985e] text-white font-black text-sm shadow-lg disabled:opacity-50"
+                  >
+                    <Aperture size={18} /> Chụp
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => startCamera()} className="px-5 py-2.5 rounded-full bg-gray-900 text-white font-bold text-sm">Thử lại</button>
+                )}
+                {!cameraError && cameraCount > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => startCamera(facing === 'environment' ? 'user' : 'environment')}
+                    aria-label="Đổi camera"
+                    title="Đổi camera trước / sau"
+                    className="p-2.5 rounded-full border border-gray-200 text-gray-600"
+                  >
+                    <SwitchCamera size={18} />
+                  </button>
+                )}
+                <button type="button" onClick={() => fileRef.current?.click()} className="flex items-center gap-1.5 px-4 py-2.5 rounded-full border-2 border-[#F27124] text-[#F27124] font-black text-sm">
+                  <ImagePlus size={16} /> Chọn ảnh
+                </button>
+              </div>
+            </div>
           )}
 
           {stage === 'loading' && (
