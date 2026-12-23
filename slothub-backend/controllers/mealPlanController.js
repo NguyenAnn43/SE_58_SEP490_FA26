@@ -352,8 +352,132 @@ const vendorMarkReady = handle(async (req, res) => {
     });
 });
 
+// ======================= CHỦ QUẦY: XỬ LÝ ĐƠN GÓI ĂN =======================
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ORDER_STATE = { Processing: 'processing', Ready: 'ready', Completed: 'completed', Cancelled: 'cancelled', Rejected: 'cancelled' };
+
+/** Bữa thứ mấy trong gói (xếp theo ngày ăn), VD 3 → "bữa 3/20" */
+const mealNumber = (sub, mealId) => {
+    const sorted = [...(sub.meals || [])].sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'));
+    return sorted.findIndex((m) => String(m._id) === String(mealId)) + 1;
+};
+const studentInfo = (u) => (u ? { _id: u._id, name: u.name || u.email || 'Sinh viên', phone: u.phone || '', email: u.email || '' } : null);
+
+/**
+ * [GET] /api/meal-plans/vendor/orders?date=YYYY-MM-DD (mặc định hôm nay)
+ * Đơn gói ăn của quầy trong ngày: đơn hệ thống đã tạo (Đang làm / Sẵn sàng / Đã nhận / Đã huỷ)
+ * + các bữa đã xếp ngày nhưng chưa tới lúc tạo đơn (ngày tương lai).
+ */
+const vendorMealOrders = handle(async (req, res) => {
+    const vendor = await getVendorOrFail(req, res);
+    if (!vendor) return;
+    const today = R.vnDateKey(new Date());
+    const date = R.isDateKey(req.query.date) ? req.query.date : today;
+    // Server ngủ (Render) có thể chưa kịp chạy job → tạo đơn bữa hôm nay trước khi liệt kê
+    if (date === today) await svc.generateDueMeals({ req });
+    const dayStart = R.atVnTime(date, '00:00');
+
+    const orders = await Order.find({
+        vendor: vendor._id,
+        mealPlanSubscription: { $ne: null },
+        pickupSlotStartAt: { $gte: dayStart, $lt: new Date(dayStart.getTime() + DAY_MS) },
+    }).populate('user', 'name email phone').sort({ createdAt: 1 }).lean();
+
+    const subIds = [...new Set(orders.map((o) => String(o.mealPlanSubscription)))];
+    const subs = await MealPlanSubscription.find({
+        vendor: vendor._id,
+        $or: [{ _id: { $in: subIds } }, { status: 'ACTIVE', meals: { $elemMatch: { status: 'SCHEDULED', date } } }],
+    }).populate('user', 'name email phone').lean();
+    const subById = new Map(subs.map((s) => [String(s._id), s]));
+
+    const rows = orders.map((o) => {
+        const sub = subById.get(String(o.mealPlanSubscription));
+        return {
+            _id: o._id,
+            code: `#${String(o._id).slice(-6).toUpperCase()}`,
+            state: ORDER_STATE[o.status] || 'processing',
+            status: o.status,
+            student: studentInfo(o.user),
+            menuItemName: sub?.menuItemName || '',
+            planName: sub?.planName || 'Gói ăn',
+            planType: sub?.planType || '',
+            mealNo: sub ? mealNumber(sub, o.mealPlanMealId) : 0,
+            mealsCount: sub?.mealsCount || 0,
+            subscriptionId: o.mealPlanSubscription,
+            pickupSlot: o.pickupSlot,
+            totalPrice: o.totalPrice,
+            cancelReason: o.cancelReason || '',
+            createdAt: o.createdAt,
+        };
+    });
+
+    // Bữa đã xếp vào ngày này nhưng hệ thống chưa tạo đơn (ngày tương lai / sắp tới)
+    for (const sub of subs) {
+        for (const m of sub.meals) {
+            if (m.status !== 'SCHEDULED' || m.date !== date) continue;
+            rows.push({
+                _id: `${sub._id}-${m._id}`,
+                code: '',
+                state: 'scheduled',
+                status: 'Scheduled',
+                student: studentInfo(sub.user),
+                menuItemName: sub.menuItemName,
+                planName: sub.planName,
+                planType: sub.planType,
+                mealNo: mealNumber(sub, m._id),
+                mealsCount: sub.mealsCount,
+                subscriptionId: sub._id,
+                pickupSlot: `${sub.slotStart} - ${sub.slotEnd}`,
+                totalPrice: R.mealPaid(sub, m),
+                cancelReason: '',
+                createdAt: null,
+            });
+        }
+    }
+
+    const counts = { processing: 0, ready: 0, completed: 0, cancelled: 0, scheduled: 0 };
+    rows.forEach((r) => { counts[r.state] = (counts[r.state] || 0) + 1; });
+    res.json({ date, today, counts, total: rows.length, orders: rows });
+});
+
+/**
+ * [GET] /api/meal-plans/vendor/subscriptions?status=active|ended|all
+ * Sinh viên đã mua gói của quầy + tiến độ dùng bữa.
+ */
+const vendorSubscriptions = handle(async (req, res) => {
+    const vendor = await getVendorOrFail(req, res);
+    if (!vendor) return;
+    const status = String(req.query.status || 'active');
+    const filter = { vendor: vendor._id };
+    if (status === 'active') filter.status = 'ACTIVE';
+    else if (status === 'ended') filter.status = { $ne: 'ACTIVE' };
+    const subs = await MealPlanSubscription.find(filter).populate('user', 'name email phone')
+        .sort({ status: 1, createdAt: -1 }).limit(200).lean();
+    const today = R.vnDateKey(new Date());
+    res.json(subs.map((s) => {
+        const count = (st) => s.meals.filter((m) => m.status === st).length;
+        const upcoming = s.meals.filter((m) => m.status === 'SCHEDULED' && m.date).map((m) => m.date).sort();
+        return {
+            _id: s._id,
+            student: studentInfo(s.user),
+            planName: s.planName, planType: s.planType, menuItemName: s.menuItemName,
+            mealsCount: s.mealsCount, unitPrice: s.unitPrice, totalPaid: s.totalPaid, discountPercent: s.discountPercent,
+            pickupSlot: `${s.slotStart} - ${s.slotEnd}`,
+            validFrom: s.validFrom, validUntil: s.validUntil, finalDate: s.finalDate,
+            status: s.status, createdAt: s.createdAt,
+            used: count('ORDERED'), scheduled: count('SCHEDULED'), unscheduled: count('UNSCHEDULED'),
+            closed: count('REFUNDED') + count('FORFEITED'),
+            postponesUsed: s.postponesUsed, freePostpones: s.freePostpones,
+            nextMealDate: upcoming.find((d) => d >= today) || null,
+            schedule: [...s.meals].sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'))
+                .map((m) => ({ date: m.date, status: m.status })),
+        };
+    }));
+});
+
 module.exports = {
-    vendorMarkReady,
+    vendorMarkReady, vendorMealOrders, vendorSubscriptions,
     listPlans, subscribe, mySubscriptions, postponeMeal, scheduleMeal, cancelPreview, cancelSubscription,
     vendorPlans, vendorCreatePlan, vendorUpdatePlan, vendorSchedule, decorateSub,
 };

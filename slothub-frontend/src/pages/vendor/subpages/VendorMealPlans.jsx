@@ -1,17 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Package, Loader2, Power, PowerOff, Users, CalendarDays, PlusCircle, CheckCircle2, Send } from 'lucide-react';
+import { Package, Loader2, Power, PowerOff, Users, CalendarDays, PlusCircle, CheckCircle2, Send, ClipboardList, UserCheck } from 'lucide-react';
 import api from '../../../api/axios';
+import VendorMealPlanOrders from './VendorMealPlanOrders';
+import VendorMealPlanSubs from './VendorMealPlanSubs';
 
 const vnd = (n) => `${Number(n || 0).toLocaleString('vi-VN')}đ`;
 const WEEKDAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 const fmtDate = (key) => `${WEEKDAYS[new Date(`${key}T00:00:00Z`).getUTCDay()]} ${key.slice(8, 10)}/${key.slice(5, 7)}`;
 const TYPE_INFO = {
-  week: { label: 'Gói tuần', desc: '5 bữa · giảm 5% · dời miễn phí 1 lần · dùng trong 7 ngày' },
-  month: { label: 'Gói tháng', desc: '20 bữa · giảm 12% · dời miễn phí 3 lần · dùng trong 30 ngày' },
+  week: { label: 'Gói tuần', desc: '5 bữa · giảm 10% · dời miễn phí 1 lần · dùng trong 7 ngày' },
+  month: { label: 'Gói tháng', desc: '20 bữa · giảm 10% · dời miễn phí 3 lần · dùng trong 30 ngày' },
 };
 
-/** Chủ quầy: mở bán gói tuần / tháng + xem số suất gói cần chuẩn bị theo ngày */
-const VendorMealPlans = () => {
+const TABS = [
+  { id: 'orders', label: 'Đơn gói ăn', icon: ClipboardList },
+  { id: 'subs', label: 'Sinh viên đăng ký', icon: UserCheck },
+  { id: 'plans', label: 'Gói đang bán & lịch suất', icon: Package },
+];
+
+/** Chủ quầy: xử lý đơn gói ăn theo ngày, xem sinh viên đăng ký, mở bán gói tuần / tháng */
+const VendorMealPlans = ({ onGoPickup }) => {
+  const [tab, setTab] = useState('orders');
   const [plans, setPlans] = useState([]);
   const [menu, setMenu] = useState([]);
   const [schedule, setSchedule] = useState(null);
@@ -40,7 +49,7 @@ const VendorMealPlans = () => {
   const selectedItem = menu.find((i) => i._id === form.menuItemId);
   const preview = useMemo(() => {
     if (!selectedItem) return null;
-    const cfg = { week: [5, 5], month: [20, 12] }[form.type];
+    const cfg = { week: [5, 10], month: [20, 10] }[form.type];
     const unit = Math.round(selectedItem.price * (100 - cfg[1]) / 100);
     return { meals: cfg[0], unit, total: unit * cfg[0], retail: selectedItem.price * cfg[0] };
   }, [selectedItem, form.type]);
@@ -97,8 +106,21 @@ const VendorMealPlans = () => {
     <div className="space-y-6">
       <div>
         <h2 className="text-2xl font-black flex items-center gap-2"><Package className="text-[#F27124]" /> Gói ăn tuần / tháng</h2>
-        <p className="portal-muted text-sm mt-1">Sinh viên trả trước cả gói; mỗi ngày ăn hệ thống tự tạo đơn (đã thanh toán, đã nhận làm) và chuyển tiền bữa đó vào ví quầy.</p>
+        <p className="portal-muted text-sm mt-1">Sinh viên trả trước cả gói; mỗi ngày ăn hệ thống tự tạo đơn (đã thanh toán, đã nhận làm) và chuyển tiền bữa đó vào ví quầy. Làm xong bấm "Sẵn sàng giao" → sinh viên nhận mã QR/OTP → quét mã giao món như đơn thường.</p>
       </div>
+
+      <div className="flex flex-wrap gap-2 border-b border-[var(--portal-border)] pb-2">
+        {TABS.map(({ id, label, icon: Icon }) => (
+          <button key={id} type="button" onClick={() => setTab(id)}
+            className={`px-4 py-2 rounded-xl text-sm font-black flex items-center gap-2 ${tab === id ? 'bg-[#F27124] text-white' : 'portal-text-secondary hover:bg-gray-500/10'}`}>
+            <Icon size={16} /> {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'orders' && <VendorMealPlanOrders onGoPickup={onGoPickup} />}
+      {tab === 'subs' && <VendorMealPlanSubs />}
+      {tab === 'plans' && (<>
 
       {/* Lịch chuẩn bị 7 ngày tới */}
       <div className="portal-card border border-[var(--portal-border)] rounded-2xl p-5">
@@ -228,6 +250,7 @@ const VendorMealPlans = () => {
           ))}
         </div>
       </div>
+      </>)}
     </div>
   );
 };

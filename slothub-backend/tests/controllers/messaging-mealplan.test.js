@@ -8,6 +8,7 @@ const Message = require('../../models/Message');
 const msg = require('../../controllers/messageController');
 const reportCtl = require('../../controllers/reportController');
 const planCtl = require('../../controllers/mealPlanController');
+const orderCtl = require('../../controllers/orderController');
 const svc = require('../../utils/mealPlanService');
 const R = require('../../utils/mealPlanRules');
 const { useTestDb } = require('../helpers/db');
@@ -186,10 +187,10 @@ describe('Gói ăn tuần / tháng', () => {
     expect(ctx.createdRes.statusCode).toBe(201);
     expect(ctx.plan.type).toBe('week');
   });
-  test('PLAN-06 Sinh viên mua gói → ví trừ đúng 5 bữa giá đã giảm 5% (190.000đ)', async () => {
+  test('PLAN-06 Sinh viên mua gói → ví trừ đúng 5 bữa giá đã giảm 10% (180.000đ)', async () => {
     const ctx = await setupPlan();
     await buy(ctx);
-    expect((await User.findById(ctx.sv._id)).walletBalance).toBe(500000 - 190000);
+    expect((await User.findById(ctx.sv._id)).walletBalance).toBe(500000 - 180000);
   });
   test('PLAN-07 Chưa đồng ý quy định → không mua được', async () => {
     const ctx = await setupPlan();
@@ -221,7 +222,7 @@ describe('Gói ăn tuần / tháng', () => {
     expect(subscription.pickupSlot).toBeNull();
     expect(subscription.slotStart).toBe(ctx.vendor.openTime);
     expect(subscription.slotEnd).toBe(ctx.vendor.closeTime);
-    expect((await User.findById(ctx.sv._id)).walletBalance).toBe(500000 - 190000);
+    expect((await User.findById(ctx.sv._id)).walletBalance).toBe(500000 - 180000);
   });
   test('PLAN-12 Gói không có khung giờ vẫn tự tạo đơn nhận món đúng giờ quầy', async () => {
     const ctx = await setupPlan();
@@ -233,4 +234,65 @@ describe('Gói ăn tuần / tháng', () => {
     expect(order.pickupSlot).toBe(`${ctx.vendor.openTime} - ${ctx.vendor.closeTime}`);
     expect(order.pickupSlotId).toBeNull();
   });
+test('PLAN-13 Gói tuần và gói tháng đều giảm 10% so với giá lẻ', () => {
+    expect(R.PLAN_TYPES.week.discountPercent).toBe(10);
+    expect(R.PLAN_TYPES.month.discountPercent).toBe(10);
+    expect(R.quotePlan('month', 30000)).toMatchObject({ unitPrice: 27000, total: 540000, saving: 60000 });
+  });
+
+  test('PLAN-14 Quầy xem đơn gói theo ngày: hôm nay có đơn Đang làm, ngày mai là bữa chờ tạo đơn', async () => {
+    const ctx = await setupPlan();
+    await buy(ctx);
+    await svc.generateDueMeals({ now: new Date(Date.parse(`${ctx.today}T12:00:00+07:00`)) });
+    const todayRes = await call(planCtl.vendorMealOrders, { user: ctx.owner, query: { date: ctx.today } });
+    expect(todayRes.statusCode).toBe(200);
+    expect(todayRes.body.counts.processing).toBe(1);
+    const row = todayRes.body.orders[0];
+    expect(row).toMatchObject({ state: 'processing', mealNo: 1, mealsCount: 5, totalPrice: 36000 });
+    expect(row.student.name).toBe(ctx.sv.name);
+    expect(row.otpCode).toBeUndefined();
+    const tomorrow = await call(planCtl.vendorMealOrders, { user: ctx.owner, query: { date: R.addDays(ctx.today, 1) } });
+    expect(tomorrow.body.counts.scheduled).toBe(1);
+    expect(tomorrow.body.orders[0]).toMatchObject({ state: 'scheduled', mealNo: 2 });
+    // Quầy khác không thấy đơn gói của quầy này
+    const { owner: otherOwner } = await makeVendor();
+    expect((await call(planCtl.vendorMealOrders, { user: otherOwner, query: { date: ctx.today } })).body.total).toBe(0);
+    expect((await call(planCtl.vendorMealOrders, { user: ctx.sv, query: {} })).statusCode).toBe(403);
+  });
+
+  test('PLAN-15 Quầy bấm Sẵn sàng giao → sinh viên nhận mã; nhận món như đơn thường (quét → xác nhận)', async () => {
+    const ctx = await setupPlan();
+    await buy(ctx);
+    await svc.generateDueMeals({ now: new Date(Date.parse(`${ctx.today}T12:00:00+07:00`)) });
+    const order = await Order.findOne({ user: ctx.sv._id });
+    // Đang làm → chưa quét được
+    const early = await call(orderCtl.verifyVendorPickup, { user: ctx.owner, body: { qrData: String(order._id) } });
+    expect(early.statusCode).toBe(400);
+    const ready = await call(planCtl.vendorMarkReady, { user: ctx.owner, body: { orderIds: [String(order._id)] } });
+    expect(ready.body.completed).toBe(1);
+    expect((await Order.findById(order._id)).status).toBe('Ready');
+    const list = await call(planCtl.vendorMealOrders, { user: ctx.owner, query: { date: ctx.today } });
+    expect(list.body.counts.ready).toBe(1);
+    const preview = await call(orderCtl.verifyVendorPickup, { user: ctx.owner, body: { qrData: String(order._id) } });
+    expect(preview.body.needConfirm).toBe(true);
+    const done = await call(orderCtl.verifyVendorPickup, { user: ctx.owner, body: { qrData: String(order._id), confirm: true } });
+    expect(done.statusCode).toBe(200);
+    expect((await Order.findById(order._id)).status).toBe('Completed');
+    const after = await call(planCtl.vendorMealOrders, { user: ctx.owner, query: { date: ctx.today } });
+    expect(after.body.counts.completed).toBe(1);
+  });
+
+  test('PLAN-16 Quầy xem danh sách sinh viên đăng ký gói + tiến độ bữa', async () => {
+    const ctx = await setupPlan();
+    await buy(ctx);
+    await svc.generateDueMeals({ now: new Date(Date.parse(`${ctx.today}T12:00:00+07:00`)) });
+    const res = await call(planCtl.vendorSubscriptions, { user: ctx.owner, query: { status: 'active' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0]).toMatchObject({ used: 1, scheduled: 1, unscheduled: 3, mealsCount: 5, totalPaid: 180000, status: 'ACTIVE' });
+    expect(res.body[0].student.name).toBe(ctx.sv.name);
+    expect(res.body[0].nextMealDate).toBe(R.addDays(ctx.today, 1));
+    expect((await call(planCtl.vendorSubscriptions, { user: ctx.owner, query: { status: 'ended' } })).body).toHaveLength(0);
+  });
 });
+

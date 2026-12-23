@@ -124,8 +124,8 @@ describe('Quy tắc gói ăn (utils/mealPlanRules)', () => {
   test('PLAN-01 Gói tuần: 5 bữa, giảm 5%; gói tháng: 20 bữa, giảm 12%', () => {
     const w = R.quotePlan('week', 40000);
     const m = R.quotePlan('month', 40000);
-    expect([w.meals, w.unitPrice, w.total]).toEqual([5, 38000, 190000]);
-    expect([m.meals, m.unitPrice, m.total]).toEqual([20, 35200, 704000]);
+    expect([w.meals, w.unitPrice, w.total]).toEqual([5, 36000, 180000]);
+    expect([m.meals, m.unitPrice, m.total]).toEqual([20, 36000, 720000]);
   });
   test('PLAN-02 Loại gói không tồn tại → không báo giá', () => {
     expect(R.quotePlan('year', 40000)).toBeNull();
