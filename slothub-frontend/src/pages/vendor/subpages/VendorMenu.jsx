@@ -16,7 +16,8 @@ const discountedPrice = (price, pct) => Math.round((Number(price) || 0) * (100 -
 const formatDateTime = (value) => (value ? new Date(value).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '');
 // Ngưỡng "sắp hết" — khớp LOW_STOCK_THRESHOLD ở backend (utils/menuStock.js)
 const LOW_STOCK = 5;
-const DEFAULT_QUOTA = 100;
+// Định mức mặc định mỗi món mỗi ngày — khớp default dailyQuota trong models/MenuItem.js
+const DEFAULT_QUOTA = 30;
 /** Trạng thái số lượng của món: soldOut (về 0, tự ngừng nhận đơn) / low (≤ ngưỡng) / ok */
 const stockState = (item) => {
   const left = Number(item.countInStock ?? 0);
@@ -482,7 +483,7 @@ const VendorMenu = () => {
                     <div className={`grid grid-cols-1 ${editingItem ? 'sm:grid-cols-2' : ''} gap-3`}>
                       <div className="space-y-1">
                         <span className="text-xs portal-muted font-medium">Định mức mỗi ngày (phần)</span>
-                        <input type="number" required min="0" max="10000" step="1" value={formData.dailyQuota ?? ''} onChange={e => setFormData({ ...formData, dailyQuota: e.target.value })} className="w-full bg-[var(--portal-input-bg)] border border-[var(--portal-border)] rounded-xl px-4 py-2.5 text-[var(--portal-text)] focus:border-emerald-400 outline-none" placeholder="VD: 50" />
+                        <input type="number" required min="0" max="10000" step="1" value={formData.dailyQuota ?? ''} onChange={e => setFormData({ ...formData, dailyQuota: e.target.value })} className="w-full bg-[var(--portal-input-bg)] border border-[var(--portal-border)] rounded-xl px-4 py-2.5 text-[var(--portal-text)] focus:border-emerald-400 outline-none" placeholder="VD: 30" />
                       </div>
                       {editingItem && (
                         <div className="space-y-1">

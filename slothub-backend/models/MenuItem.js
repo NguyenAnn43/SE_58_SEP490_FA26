@@ -27,9 +27,10 @@ const menuItemSchema = new mongoose.Schema({
     // Kho
     stockHolds: { type: [mongoose.Schema.Types.ObjectId], select: false, default: undefined },
     // Số phần còn bán được hôm nay — đặt đơn trừ ngay (utils/orderStock), về 0 thì món tự "Hết món"
-    countInStock: { type: Number, default: 50, min: 0 }, 
-    // Định mức mỗi ngày: đầu ngày (giờ VN) hệ thống nạp lại countInStock = dailyQuota (utils/menuStock)
-    dailyQuota: { type: Number, default: 100, min: 0 }, 
+    countInStock: { type: Number, default: 30, min: 0 }, 
+    // Định mức mỗi ngày: đầu ngày (giờ VN) hệ thống nạp lại countInStock = dailyQuota (utils/menuStock).
+    // Mặc định 30 phần/món/ngày — chủ quầy sửa được trong Quản lý thực đơn.
+    dailyQuota: { type: Number, default: 30, min: 0 }, 
     // Ngày (YYYY-MM-DD, giờ VN) countInStock được nạp / chỉnh tay gần nhất
     stockDay: { type: String, default: null },
     totalSold: { type: Number, default: 0 },
