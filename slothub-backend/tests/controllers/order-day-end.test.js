@@ -50,7 +50,7 @@ describe('Hết ngày nhận món', () => {
     const ownerBefore = await wallet(ctx.owner);
 
     const r = await runDayEnd({ now: nextDayOf(order) });
-    expect(r).toEqual({ expired: 1, refunded: 0 });
+    expect(r).toEqual({ expired: 1, refunded: 0, unapproved: 0 });
     const after = await Order.findById(order._id);
     expect(after.status).toBe('Cancelled');
     expect(after.cancelledBy).toBe('system');
@@ -71,7 +71,7 @@ describe('Hết ngày nhận món', () => {
     expect(await wallet(ctx.owner)).toBe(28500);
 
     const r = await runDayEnd({ now: nextDayOf(order) });
-    expect(r).toEqual({ expired: 0, refunded: 1 });
+    expect(r).toEqual({ expired: 0, refunded: 1, unapproved: 0 });
     const after = await Order.findById(order._id);
     expect(after.status).toBe('Cancelled');
     expect(after.paymentStatus).toBe('Refunded');
@@ -103,7 +103,7 @@ describe('Hết ngày nhận món', () => {
     const late = new Date(order.pickupSlotEndAt.getTime() + 60 * 1000);
     expect(isPickupOverdue(order, late)).toBe(true);
     expect(isPickupOverdue(order, new Date(order.pickupSlotEndAt.getTime() - 60 * 1000))).toBe(false);
-    expect(await runDayEnd({ now: late })).toEqual({ expired: 0, refunded: 0 });
+    expect(await runDayEnd({ now: late })).toEqual({ expired: 0, refunded: 0, unapproved: 0 });
     expect((await Order.findById(order._id)).status).toBe('Ready');
     // Hạn mã = 23:59 của ngày nhận
     expect(order.pickupCodeExpiresAt.getTime()).toBe(vnDayStart(order.pickupSlotEndAt).getTime() + DAY - 1);
@@ -123,11 +123,46 @@ describe('Hết ngày nhận món', () => {
     const ctx = await setup();
     const order = await approvedOrder(ctx);
     const old = new Date(nextDayOf(order).getTime() + (LOOKBACK_DAYS + 1) * DAY);
-    expect(await runDayEnd({ now: old })).toEqual({ expired: 0, refunded: 0 });
+    expect(await runDayEnd({ now: old })).toEqual({ expired: 0, refunded: 0, unapproved: 0 });
     expect((await Order.findById(order._id)).status).toBe('Processing');
 
     await Order.updateOne({ _id: order._id }, { status: 'Completed' });
-    expect(await runDayEnd({ now: nextDayOf(order) })).toEqual({ expired: 0, refunded: 0 });
+    expect(await runDayEnd({ now: nextDayOf(order) })).toEqual({ expired: 0, refunded: 0, unapproved: 0 });
+  });
+
+  test('EXP-07 Đã thanh toán nhưng quầy chưa duyệt tới hết ngày → hoàn 100%, không voucher', async () => {
+    const ctx = await setup();
+    await fillCart(ctx.sv, [[ctx.dish, 1]]);
+    const placed = await call(orders.createOrder, {
+      user: ctx.sv,
+      body: { paymentMethod: 'wallet', pickupSlot: String(ctx.slot._id), pickupDate: 'tomorrow', selectedMenuItemIds: [String(ctx.dish._id)] },
+    });
+    const order = await Order.findById(placed.body.order._id);
+    expect(order.status).toBe('Pending');
+    expect(await wallet(ctx.sv)).toBe(170000);
+
+    // Trong ngày: chưa đụng
+    expect(await runDayEnd({ now: new Date(order.pickupSlotEndAt.getTime() + 60 * 1000) })).toEqual({ expired: 0, refunded: 0, unapproved: 0 });
+    const r = await runDayEnd({ now: nextDayOf(order) });
+    expect(r).toEqual({ expired: 0, refunded: 0, unapproved: 1 });
+    const after = await Order.findById(order._id);
+    expect(after.status).toBe('Cancelled');
+    expect(after.cancelledBy).toBe('system');
+    expect(after.paymentStatus).toBe('Refunded');
+    expect(after.refundStatus).toBe('SUCCESS');
+    expect(after.refundAmount).toBe(30000);
+    expect(after.compensationVoucherCode).toBe('');
+    expect(await wallet(ctx.sv)).toBe(200000);
+    expect(await wallet(ctx.owner)).toBe(0);
+    expect(await VendorVoucher.countDocuments()).toBe(0);
+    expect(await Notification.countDocuments({ recipientId: ctx.sv._id, type: 'REFUND_SUCCESS' })).toBe(1);
+    expect(await Notification.countDocuments({ recipientId: ctx.owner._id, type: 'ORDER_EXPIRED' })).toBe(1);
+    // Quầy không duyệt được nữa
+    const late = await call(approval.approveOrder, { user: ctx.owner, params: { id: String(order._id) } });
+    expect(late.statusCode).toBe(409);
+    // Chạy lại không hoàn thêm
+    await runDayEnd({ now: nextDayOf(order) });
+    expect(await wallet(ctx.sv)).toBe(200000);
   });
 
   test('EXP-06 Voucher bồi thường: 20% đơn, tối thiểu 5.000đ, tối đa 20.000đ', () => {

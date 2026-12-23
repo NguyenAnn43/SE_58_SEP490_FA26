@@ -309,7 +309,7 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
                   </span>
                   {isPickupOverdue(order) && (
                     <span className={`px-3 py-1 rounded-full text-xs font-black border flex items-center gap-1 ${order.status === 'Ready' ? 'bg-red-500 text-white border-red-500' : 'bg-amber-500/10 text-amber-600 border-amber-500/30'}`}>
-                      <AlertTriangle size={12} /> {order.status === 'Ready' ? 'Quá giờ nhận' : 'Trễ khung giờ'}
+                      <AlertTriangle size={12} /> {order.status === 'Ready' ? 'Quá giờ nhận' : order.status === 'Pending' ? 'Quá giờ — chưa duyệt' : 'Trễ khung giờ'}
                     </span>
                   )}
                 </div>
@@ -320,6 +320,8 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
                 <div className={`rounded-xl border p-3 mb-4 text-xs font-bold ${order.status === 'Ready' ? 'bg-red-500/5 border-red-500/20 text-red-500' : 'bg-amber-500/5 border-amber-500/20 text-amber-600'}`}>
                   {order.status === 'Ready'
                     ? 'Khách chưa đến lấy dù đã qua khung giờ nhận. Vẫn giao được tới 23:59 hôm nay — sau đó đơn tự huỷ, không hoàn tiền (quầy giữ doanh thu).'
+                    : order.status === 'Pending'
+                      ? 'Khách đã thanh toán nhưng quầy chưa duyệt dù đã qua khung giờ nhận. Duyệt hoặc từ chối ngay — hết ngày vẫn chưa duyệt, hệ thống tự huỷ và hoàn 100% cho khách (trừ ví quầy).'
                     : 'Đơn đã qua khung giờ nhận mà chưa làm xong. Bấm "Sẵn sàng giao" ngay khi xong — hết ngày vẫn chưa xong, hệ thống sẽ hoàn 100% cho khách (trừ ví quầy) và tặng khách 1 voucher của quầy.'}
                 </div>
               )}

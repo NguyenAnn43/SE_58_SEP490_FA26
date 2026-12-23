@@ -26,7 +26,8 @@ export const getPickupCodeExpiresAt = (order) => {
  * Vẫn nhận được tới 23:59 cùng ngày; sang ngày hôm sau hệ thống tự xử lý.
  */
 export const isPickupOverdue = (order, now = new Date()) =>
-  !!order && ['Processing', 'Ready'].includes(order.status) && !!order.pickupSlotEndAt
+  !!order && !!order.pickupSlotEndAt
+  && (['Processing', 'Ready'].includes(order.status) || (order.status === 'Pending' && order.paymentStatus === 'Paid'))
   && now.getTime() > new Date(order.pickupSlotEndAt).getTime();
 
 export const isPickupCodeExpired = (order, now = new Date()) => {

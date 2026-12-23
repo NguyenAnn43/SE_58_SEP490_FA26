@@ -4,6 +4,8 @@
 //    → huỷ, KHÔNG hoàn tiền (món đã làm, tiền đã chia cho quầy lúc thanh toán). Món tính là đã bán.
 // 2) Đơn "Đang làm" (quầy đã duyệt) mà hết ngày quầy vẫn chưa làm xong
 //    → huỷ, hoàn 100% vào ví SlotHub + tặng sinh viên 1 voucher của quầy đó (quầy chịu).
+// 3) Đơn đã thanh toán nhưng hết ngày quầy vẫn chưa duyệt (Chờ duyệt)
+//    → huỷ, hoàn 100% vào ví SlotHub (không kèm voucher).
 //
 // Trong ngày, đơn quá khung giờ nhận chỉ bị gắn cờ "Quá giờ nhận" (pickupSchedule.isPickupOverdue)
 // và vẫn nhận được tới 23:59.
@@ -110,11 +112,35 @@ const expireUncollectedOrder = async (id, now, io) => {
     return true;
 };
 
-// ---------- 2) Đã duyệt nhưng quầy chưa làm xong ----------
-const refundForgottenOrder = async (id, now, io) => {
-    const reason = 'Quầy chưa làm xong đơn trong ngày — hoàn 100% + tặng voucher';
+// ---------- 2) Đã duyệt nhưng quầy chưa làm xong / 3) Quầy chưa duyệt ----------
+const REFUND_KINDS = {
+    processing: {
+        filter: { status: 'Processing' },
+        reason: 'Quầy chưa làm xong đơn trong ngày — hoàn 100% + tặng voucher',
+        voucher: true,
+        refundNote: 'quầy chưa làm xong đơn trong ngày',
+        studentLead: (vendorName, code) => `Rất tiếc, ${vendorName} chưa chuẩn bị xong đơn ${code} trong ngày.`,
+        vendorTitle: (code) => `Đơn ${code} bị huỷ: chưa làm xong trong ngày`,
+        vendorLead: (code, total) => `Đơn ${code} (${total}) đã duyệt nhưng hết ngày vẫn ở "Đang làm"`,
+        vendorTip: 'Nhớ bấm "Sẵn sàng giao" khi làm xong món.',
+    },
+    unapproved: {
+        filter: { status: 'Pending', approvalStatus: 'PENDING' },
+        reason: 'Quầy chưa duyệt đơn trong ngày — hoàn 100%',
+        voucher: false,
+        refundNote: 'quầy chưa duyệt đơn trong ngày',
+        studentLead: (vendorName, code) => `${vendorName} chưa xác nhận đơn ${code} trong ngày nên đơn đã tự huỷ.`,
+        vendorTitle: (code) => `Đơn ${code} bị huỷ: chưa duyệt trong ngày`,
+        vendorLead: (code, total) => `Đơn ${code} (${total}) khách đã thanh toán nhưng hết ngày quầy vẫn chưa duyệt`,
+        vendorTip: 'Nhớ duyệt hoặc từ chối đơn mới trong ngày.',
+    },
+};
+
+const refundExpiredOrder = async (id, now, io, kind = 'processing') => {
+    const K = REFUND_KINDS[kind];
+    const reason = K.reason;
     const claimed = await Order.findOneAndUpdate(
-        { _id: id, status: 'Processing', paymentStatus: 'Paid', refundStatus: { $nin: ['PROCESSING', 'SUCCESS'] },
+        { _id: id, ...K.filter, paymentStatus: 'Paid', refundStatus: { $nin: ['PROCESSING', 'SUCCESS'] },
             'pickupRequest.state': { $ne: 'confirmed' } },
         { $set: {
             status: 'Cancelled', cancelledBy: 'system', cancelledAt: now, cancelReason: reason, refundStatus: 'PROCESSING',
@@ -123,7 +149,7 @@ const refundForgottenOrder = async (id, now, io) => {
     );
     if (!claimed) return false;
     const code = shortCode(claimed._id);
-    await logOrderStatus({ orderId: claimed._id, fromStatus: 'Processing', toStatus: 'Cancelled', changedByRole: 'system', note: reason });
+    await logOrderStatus({ orderId: claimed._id, fromStatus: K.filter.status, toStatus: 'Cancelled', changedByRole: 'system', note: reason });
     await finishStock(claimed);
 
     let refundAmount = claimed.totalPrice;
@@ -133,7 +159,7 @@ const refundForgottenOrder = async (id, now, io) => {
             || await Transaction.findOne({ orderId: claimed._id, type: 'REFUND', status: 'SUCCESS' });
         if (!alreadyCredited) {
             ({ refundAmount } = await reverseOrderPayment(claimed, {
-                description: `Hoàn 100% đơn ${code} — quầy chưa làm xong đơn trong ngày`,
+                description: `Hoàn 100% đơn ${code} — ${K.refundNote}`,
             }));
         }
         await Order.updateOne({ _id: claimed._id }, { $set: {
@@ -144,7 +170,7 @@ const refundForgottenOrder = async (id, now, io) => {
         await Order.updateOne({ _id: claimed._id }, { $set: { refundStatus: 'FAILED', refundError: String(error.message || error).slice(0, 300) } });
         await notifyAdmin(reqFor(io), {
             title: 'Hoàn tiền thất bại',
-            message: `Đơn ${code} (${vnd(claimed.totalPrice)}) quầy chưa làm xong trong ngày — hoàn tiền lỗi: ${error.message}. Cần xử lý lại.`,
+            message: `Đơn ${code} (${vnd(claimed.totalPrice)}) ${K.refundNote} — hoàn tiền lỗi: ${error.message}. Cần xử lý lại.`,
             type: 'REFUND_FAILED',
             actionLink: 'transactions',
         });
@@ -152,15 +178,17 @@ const refundForgottenOrder = async (id, now, io) => {
     }
 
     let voucher = null;
-    try {
-        voucher = await issueCompensationVoucher(claimed, now);
-        await Order.updateOne({ _id: claimed._id }, { $set: { compensationVoucherCode: voucher.code } });
-    } catch (error) {
-        console.error('[orderDayEnd] tặng voucher', error.message);
+    if (K.voucher) {
+        try {
+            voucher = await issueCompensationVoucher(claimed, now);
+            await Order.updateOne({ _id: claimed._id }, { $set: { compensationVoucherCode: voucher.code } });
+        } catch (error) {
+            console.error('[orderDayEnd] tặng voucher', error.message);
+        }
     }
     await logAudit({
         actorRole: 'system', action: 'ORDER_EXPIRED_REFUNDED', entityType: 'Order', entityId: claimed._id,
-        metadata: { refundAmount, voucherCode: voucher?.code || null },
+        metadata: { kind, refundAmount, voucherCode: voucher?.code || null },
     });
 
     const vendor = await Vendor.findById(claimed.vendor).select('name');
@@ -169,14 +197,14 @@ const refundForgottenOrder = async (id, now, io) => {
         : '';
     await notifyStudent(reqFor(io), {
         userId: claimed.user,
-        title: 'Đã hoàn tiền + tặng voucher',
-        message: `Rất tiếc, ${vendor?.name || 'quầy'} chưa chuẩn bị xong đơn ${code} trong ngày. Đã hoàn ${vnd(refundAmount)} vào ví SlotHub.${voucherText}`,
+        title: voucher ? 'Đã hoàn tiền + tặng voucher' : 'Đã hoàn tiền',
+        message: `${K.studentLead(vendor?.name || 'Quầy', code)} Đã hoàn ${vnd(refundAmount)} vào ví SlotHub.${voucherText}`,
         type: 'REFUND_SUCCESS',
         orderId: claimed._id,
     });
     await notifyVendor(io, claimed, {
-        title: `Đơn ${code} bị huỷ: chưa làm xong trong ngày`,
-        message: `Đơn ${code} (${vnd(claimed.totalPrice)}) đã duyệt nhưng hết ngày vẫn ở "Đang làm" — hệ thống đã hoàn 100% cho sinh viên (trừ vào ví quầy)${voucher ? ` và tặng voucher ${voucher.code} giảm ${vnd(voucher.discountAmount)} tại quầy` : ''}. Nhớ bấm "Sẵn sàng giao" khi làm xong món.`,
+        title: K.vendorTitle(code),
+        message: `${K.vendorLead(code, vnd(claimed.totalPrice))} — hệ thống đã hoàn 100% cho sinh viên (trừ vào ví quầy)${voucher ? ` và tặng voucher ${voucher.code} giảm ${vnd(voucher.discountAmount)} tại quầy` : ''}. ${K.vendorTip}`,
     });
     return true;
 };
@@ -184,12 +212,15 @@ const refundForgottenOrder = async (id, now, io) => {
 /** Một lượt xử lý; trả về số đơn đã huỷ / hoàn tiền */
 const runDayEnd = async ({ now = new Date(), io = null } = {}) => {
     const past = pastDayFilter(now);
-    const result = { expired: 0, refunded: 0 };
+    const result = { expired: 0, refunded: 0, unapproved: 0 };
     for await (const o of Order.find({ status: 'Ready', ...past }).select('_id')) {
         try { if (await expireUncollectedOrder(o._id, now, io)) result.expired += 1; } catch (e) { console.error('[orderDayEnd] Ready', o._id, e.message); }
     }
     for await (const o of Order.find({ status: 'Processing', paymentStatus: 'Paid', ...past }).select('_id')) {
-        try { if (await refundForgottenOrder(o._id, now, io)) result.refunded += 1; } catch (e) { console.error('[orderDayEnd] Processing', o._id, e.message); }
+        try { if (await refundExpiredOrder(o._id, now, io, 'processing')) result.refunded += 1; } catch (e) { console.error('[orderDayEnd] Processing', o._id, e.message); }
+    }
+    for await (const o of Order.find({ status: 'Pending', approvalStatus: 'PENDING', paymentStatus: 'Paid', ...past }).select('_id')) {
+        try { if (await refundExpiredOrder(o._id, now, io, 'unapproved')) result.unapproved += 1; } catch (e) { console.error('[orderDayEnd] Pending', o._id, e.message); }
     }
     return result;
 };
@@ -201,7 +232,7 @@ const startOrderDayEnd = (io) => {
         running = true;
         try {
             const r = await runDayEnd({ io });
-            if (r.expired || r.refunded) console.log(`🕛 [Hết ngày] Huỷ ${r.expired} đơn không đến nhận, hoàn tiền ${r.refunded} đơn quầy chưa làm`);
+            if (r.expired || r.refunded || r.unapproved) console.log(`🕛 [Hết ngày] Huỷ ${r.expired} đơn không đến nhận, hoàn tiền ${r.refunded} đơn quầy chưa làm, ${r.unapproved} đơn quầy chưa duyệt`);
         } catch (err) {
             console.error('[orderDayEnd]', err.message);
         } finally {
