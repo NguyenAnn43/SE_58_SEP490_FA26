@@ -315,6 +315,8 @@ const en = {
     bestsellerWeek: "This week's bestseller",
     bestsellerMonth: 'Popular',
     soldCount: '{{count}} sold',
+    stockLeft: '{{count}} left',
+    stockLow: 'Only {{count}} left',
     discountUntil: 'Sale ends {{time}}',
   },
   paymentResult: {

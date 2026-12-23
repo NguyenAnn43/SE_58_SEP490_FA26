@@ -4,12 +4,18 @@ import { useLocale } from '../context/LocaleContext';
 import FavoriteButton from './FavoriteButton';
 import PriceTag, { hasDiscount } from './PriceTag';
 
+/** Từ mức này trở xuống thì nhắc "Chỉ còn N phần" (cùng ngưỡng báo LOW_STOCK cho quầy) */
+export const LOW_STOCK_LEFT = 5;
+
 const FoodCard = ({ item, onAdd, onViewDetail }) => {
   const { t } = useLocale();
   const discounted = hasDiscount(item);
   const isVendorClosedInSlot = item.vendorIsOpen === false;
   const isVendorClosedNow = item.vendorOpenNow === false;
   const isOutOfStock = item.countInStock === 0 || item.isAvailable === false || isVendorClosedInSlot;
+  // Số phần còn lại hôm nay (quầy đặt định mức/ngày, mỗi đơn trừ dần)
+  const stockLeft = typeof item.countInStock === 'number' && !isOutOfStock ? item.countInStock : null;
+  const lowStock = stockLeft !== null && stockLeft <= LOW_STOCK_LEFT;
 
   return (
     <div
@@ -99,6 +105,11 @@ const FoodCard = ({ item, onAdd, onViewDetail }) => {
         <div className="flex justify-between items-end border-t border-gray-50 pt-3 mt-auto">
           <div className="flex flex-col">
             <PriceTag item={item} size="lg" />
+            {stockLeft !== null && (
+              <span data-testid="stock-left" className={`w-fit mt-1 text-[11px] font-black px-2 py-0.5 rounded-md ${lowStock ? 'bg-red-50 text-red-600' : 'bg-green-50 text-green-700'}`}>
+                {t(lowStock ? 'food.stockLow' : 'food.stockLeft', { count: stockLeft })}
+              </span>
+            )}
             {item.calories > 0 && (
               <span className="inline-flex items-center text-[10px] font-extrabold uppercase tracking-wider text-gray-500 mt-1">
                 <Flame size={12} className="mr-1 text-orange-500" strokeWidth={3} /> {item.calories} kcal
