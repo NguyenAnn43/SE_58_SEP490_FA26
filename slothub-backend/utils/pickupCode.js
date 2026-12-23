@@ -4,8 +4,8 @@ const { computePickupCodeExpiresAt, PICKUP_CODE_AFTER_SLOT_MS } = require('./pic
 const PICKUP_CODE_TTL_MS = 2 * 60 * 60 * 1000;
 
 /**
- * Cấp mã nhận món. Hạn mã = hết khung giờ nhận + 30 phút
- * (đặt cho ngày mai thì mã vẫn còn hạn tới trưa mai).
+ * Cấp mã nhận món. Hạn mã = hết ngày nhận món (23:59 giờ VN)
+ * (đặt cho ngày mai thì mã còn hạn tới hết ngày mai).
  * Nếu thanh toán trễ sát/qua khung giờ, vẫn cho ít nhất 30 phút để kịp nhận.
  */
 const issuePickupCode = (order, issuedAt = new Date()) => {
@@ -38,7 +38,7 @@ const isPickupCodeExpired = (order, now = new Date()) => {
 };
 
 const pickupCodeExpiredMessage = () =>
-    'Mã nhận món đã hết hạn (quá 30 phút sau khung giờ nhận). Vui lòng liên hệ quầy.';
+    'Mã nhận món đã hết hạn (đã qua hết ngày nhận món). Vui lòng liên hệ quầy.';
 
 module.exports = {
     PICKUP_CODE_TTL_MS,

@@ -160,7 +160,7 @@ const vi = {
     qrHint: 'Đưa mã QR hoặc OTP cho chủ quầy quét',
     otp: 'Mã OTP',
     expiresIn: 'Hết hạn sau',
-    expired: 'Mã đã hết hạn (quá 30 phút sau khung giờ nhận)',
+    expired: 'Mã đã hết hạn (đã qua hết ngày nhận món)',
     pickupSlot: 'Khung giờ nhận',
     vendor: 'Quầy',
     total: 'Tổng tiền',

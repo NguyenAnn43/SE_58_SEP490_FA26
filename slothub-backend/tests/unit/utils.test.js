@@ -72,14 +72,14 @@ describe('Lịch nhận món & mã QR/OTP (utils/pickupSchedule, utils/pickupCod
     expect(parsePickupDate('tomorrow')).toBe(1);
     expect(parsePickupDate('today')).toBe(0);
   });
-  test('PICK-01 Mã nhận món có OTP 4 số, hết hạn = hết khung giờ nhận + 30 phút', () => {
+  test('PICK-01 Mã nhận món có OTP 4 số, hết hạn = hết ngày nhận món (23:59 giờ VN)', () => {
     const order = {
       pickupSlotStartAt: at('2026-12-02T11:00:00+07:00'),
       pickupSlotEndAt: at('2026-12-02T11:30:00+07:00'),
     };
     issuePickupCode(order, at('2026-12-01T20:00:00+07:00'));
     expect(order.otpCode).toMatch(/^\d{4}$/);
-    expect(order.pickupCodeExpiresAt.toISOString()).toBe(at('2026-12-02T12:00:00+07:00').toISOString());
+    expect(order.pickupCodeExpiresAt.toISOString()).toBe(at('2026-12-02T23:59:59.999+07:00').toISOString());
   });
   test('VEND-03 Mã quá hạn bị coi là hết hạn', () => {
     const order = { pickupCodeExpiresAt: at('2026-12-02T12:00:00+07:00') };

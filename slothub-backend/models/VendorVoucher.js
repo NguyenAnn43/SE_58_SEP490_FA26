@@ -8,6 +8,8 @@ const vendorVoucherSchema = new mongoose.Schema({
     issuedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     forumPost: { type: mongoose.Schema.Types.ObjectId, ref: 'ForumPost', default: null },
     forumReward: { type: mongoose.Schema.Types.ObjectId, ref: 'ForumPostReward', default: null },
+    // Voucher bồi thường: quầy đã nhận đơn nhưng hết ngày chưa làm xong (utils/orderDayEnd)
+    compensationOrder: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null, index: true },
     status: {
         type: String,
         enum: ['active', 'used', 'expired'],

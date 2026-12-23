@@ -16,6 +16,7 @@ const TYPE_STYLE = {
   ORDER_COMPLETED: { Icon: CheckCircle2, cls: 'bg-emerald-50 text-emerald-500' },
   ORDER_REJECTED: { Icon: XCircle, cls: 'bg-red-50 text-red-500' },
   ORDER_CANCELLED: { Icon: XCircle, cls: 'bg-red-50 text-red-500' },
+  ORDER_EXPIRED: { Icon: XCircle, cls: 'bg-red-50 text-red-500' },
   REFUND_SUCCESS: { Icon: Wallet, cls: 'bg-emerald-50 text-emerald-500' },
   REFUND_FAILED: { Icon: Wallet, cls: 'bg-amber-50 text-amber-500' },
   MEAL_PLAN: { Icon: Package, cls: 'bg-emerald-50 text-emerald-500' },

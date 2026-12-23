@@ -245,4 +245,30 @@ const notifyVendorStock = async (io, alerts = []) => {
     }
 };
 
-module.exports = { notifyVendorNewOrder, notifyVendorNewReview, buildNewOrderSpeakText, notifyVendorPayoutConfirmed, notifyVendorPayoutRejected, notifyVendorMealPlan, notifyVendorStock };
+/** Đơn hết ngày bị hệ thống huỷ / hoàn tiền (utils/orderDayEnd) → báo chủ quầy. io có thể null. */
+const notifyVendorOrderExpired = async (io, order, { title, message }) => {
+    try {
+        const vendor = await Vendor.findById(order.vendor).select('owner');
+        if (!vendor?.owner) return null;
+        const noti = await Notification.create({
+            audience: 'vendor',
+            recipientId: vendor.owner,
+            orderId: order._id,
+            title,
+            message,
+            type: 'ORDER_EXPIRED',
+            actionLink: 'orders',
+            isRead: false,
+        });
+        if (io) {
+            const payload = typeof noti.toObject === 'function' ? noti.toObject() : noti;
+            io.to(`user_${String(vendor.owner)}`).emit(`vendor_notification_${String(vendor.owner)}`, payload);
+        }
+        return noti;
+    } catch (err) {
+        console.error('[notifyVendorOrderExpired]', err.message);
+        return null;
+    }
+};
+
+module.exports = { notifyVendorNewOrder, notifyVendorNewReview, buildNewOrderSpeakText, notifyVendorPayoutConfirmed, notifyVendorPayoutRejected, notifyVendorMealPlan, notifyVendorStock, notifyVendorOrderExpired };

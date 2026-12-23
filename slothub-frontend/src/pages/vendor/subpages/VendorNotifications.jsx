@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../../api/axios';
-import { Bell, ShoppingBag, CheckCircle2, Loader2, Info, Star, Wallet, Package, AlertTriangle } from 'lucide-react';
+import { Bell, ShoppingBag, CheckCircle2, Loader2, Info, Star, Wallet, Package, AlertTriangle, Clock } from 'lucide-react';
 
 const timeAgo = (dateStr) => {
   const diff = Date.now() - new Date(dateStr).getTime();
@@ -46,7 +46,7 @@ const VendorNotifications = ({ onGoOrders, onGoMenu, onGoWallet, onGoMealPlans }
 
   const handleClick = async (noti) => {
     if (!noti.isRead) await handleMarkAsRead(noti._id);
-    if (noti.type === 'NEW_ORDER' && onGoOrders) onGoOrders();
+    if ((noti.type === 'NEW_ORDER' || noti.type === 'ORDER_EXPIRED') && onGoOrders) onGoOrders();
     if ((noti.type === 'NEW_REVIEW' || noti.type === 'LOW_STOCK' || noti.type === 'SOLD_OUT') && onGoMenu) onGoMenu();
     if ((noti.type === 'PAYOUT_CONFIRMED' || noti.type === 'PAYOUT_REJECTED') && onGoWallet) onGoWallet();
     if (noti.type === 'MEAL_PLAN') {
@@ -75,6 +75,13 @@ const VendorNotifications = ({ onGoOrders, onGoMenu, onGoWallet, onGoMealPlans }
       return (
         <div className="w-12 h-12 rounded-full bg-emerald-500/10 flex items-center justify-center text-emerald-400 border border-emerald-500/20 shadow-lg">
           <Package size={20} />
+        </div>
+      );
+    }
+    if (type === 'ORDER_EXPIRED') {
+      return (
+        <div className="w-12 h-12 rounded-full bg-red-500/10 flex items-center justify-center text-red-400 border border-red-500/20 shadow-lg">
+          <Clock size={20} />
         </div>
       );
     }
@@ -178,7 +185,7 @@ const VendorNotifications = ({ onGoOrders, onGoMenu, onGoWallet, onGoMealPlans }
                   {!noti.isRead && (
                     <span className={`shrink-0 text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${noti.type === 'PAYOUT_CONFIRMED' ? 'bg-green-600 text-white' : noti.type === 'MEAL_PLAN' ? 'bg-emerald-600 text-white' : noti.type === 'SOLD_OUT' ? 'bg-red-600 text-white' : noti.type === 'LOW_STOCK' ? 'bg-amber-500 text-white' : 'bg-[#F27124] text-white'
                       }`}>
-                      {noti.type === 'PAYOUT_CONFIRMED' ? 'Chuyển khoản' : noti.type === 'MEAL_PLAN' ? 'Gói ăn' : noti.type === 'SOLD_OUT' ? 'Hết món' : noti.type === 'LOW_STOCK' ? 'Sắp hết' : 'Mới'}
+                      {noti.type === 'PAYOUT_CONFIRMED' ? 'Chuyển khoản' : noti.type === 'MEAL_PLAN' ? 'Gói ăn' : noti.type === 'SOLD_OUT' ? 'Hết món' : noti.type === 'LOW_STOCK' ? 'Sắp hết' : noti.type === 'ORDER_EXPIRED' ? 'Hết ngày' : 'Mới'}
                     </span>
                   )}
                 </div>

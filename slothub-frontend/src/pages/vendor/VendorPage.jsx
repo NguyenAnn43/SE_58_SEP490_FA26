@@ -171,6 +171,11 @@ const VendorPageContent = () => {
           if (toastTimer.current) window.clearTimeout(toastTimer.current);
           toastTimer.current = window.setTimeout(() => setOrderToast(null), 15000);
         }
+      } else if (noti?.type === 'ORDER_EXPIRED') {
+        // Hết ngày nhận món: hệ thống huỷ đơn không đến lấy / hoàn tiền đơn quầy chưa làm
+        setUnreadCount((c) => c + 1);
+        setOrdersRefreshKey((k) => k + 1);
+        setWalletRefreshKey((k) => k + 1);
       } else if (noti?.type === 'LOW_STOCK' || noti?.type === 'SOLD_OUT') {
         // Món sắp hết / đã bán hết định mức hôm nay
         setUnreadCount((c) => c + 1);

@@ -5,7 +5,7 @@ import { AuthContext } from '../context/AuthContext';
 import { QRCodeSVG } from 'qrcode.react'; 
 import { 
   ArrowLeft, Clock, CheckCircle2, XCircle, 
-  ChefHat, QrCode, Store, Receipt, X, Loader2, Star, MessageSquare, Send, AlertTriangle, Timer, Ban
+  ChefHat, QrCode, Store, Receipt, X, Loader2, Star, MessageSquare, Send, AlertTriangle, Timer, Ban, Gift
 } from 'lucide-react';
 import { useLocale } from '../context/LocaleContext';
 import LanguageToggle from '../components/LanguageToggle';
@@ -13,6 +13,7 @@ import { appAlert } from '../utils/appAlert';
 import { connectUserSocket } from '../utils/socket';
 import {
   isPickupCodeExpired,
+  isPickupOverdue,
   getPickupCodeRemainingMs,
   formatRemainingTime,
   formatPickupCodeExpiry
@@ -297,6 +298,27 @@ const Orders = () => {
                     <div>{renderStatus(order)}</div>
                   </div>
 
+                  {/* QUÁ GIỜ NHẬN: vẫn nhận được tới hết ngày */}
+                  {isPickupOverdue(order) && (
+                    <div className={`ml-4 mb-4 rounded-xl border p-3 text-xs font-bold flex items-start gap-2 ${order.status === 'Ready' ? 'bg-red-50 border-red-200 text-red-600' : 'bg-amber-50 border-amber-200 text-amber-700'}`}>
+                      <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+                      {order.status === 'Ready'
+                        ? <span>Quá giờ nhận ({order.pickupSlot}). Hãy đến quầy trước 23:59 hôm nay — sau đó đơn tự huỷ và <u>không được hoàn tiền</u> vì món đã làm xong.</span>
+                        : <span>Quầy đang trễ khung giờ {order.pickupSlot}. Nếu hết ngày quầy vẫn chưa làm xong, bạn được hoàn 100% vào ví kèm 1 voucher xin lỗi.</span>}
+                    </div>
+                  )}
+                  {/* ĐƠN HỆ THỐNG TỰ HUỶ KHI HẾT NGÀY */}
+                  {order.status === 'Cancelled' && order.cancelledBy === 'system' && order.cancelReason && (
+                    <div className="ml-4 mb-4 rounded-xl border border-gray-200 bg-gray-50 p-3 text-xs space-y-1">
+                      <p className="text-gray-600"><strong className="text-gray-800">Lý do huỷ:</strong> {order.cancelReason}</p>
+                      {order.compensationVoucherCode && (
+                        <p className="font-bold text-emerald-600 flex items-center gap-1.5">
+                          <Gift size={14} /> Voucher xin lỗi: <span className="font-mono tracking-wider bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">{order.compensationVoucherCode}</span> — nhập khi đặt món lần sau tại {order.vendor?.name || 'quầy này'}.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   <div className="pl-4 mb-4">
                     <ul className="space-y-2">
                       {order.items.map((item, idx) => (
@@ -428,7 +450,7 @@ const Orders = () => {
             <h3 className="text-2xl font-black text-gray-800 mb-1">Mã nhận món</h3>
             {isPickupCodeExpired(selectedOrderQR) ? (
               <p className="text-red-500 text-sm mb-6 text-center font-bold px-2">
-                Mã đã hết hạn (quá 30 phút sau khung giờ nhận). Vui lòng liên hệ quầy.
+                Mã đã hết hạn (đã qua hết ngày nhận món). Vui lòng liên hệ quầy.
               </p>
             ) : (
               <>
