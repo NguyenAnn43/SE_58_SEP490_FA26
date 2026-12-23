@@ -2,7 +2,7 @@
  * Quy tắc GÓI ĂN TUẦN / THÁNG (hàm thuần — không đụng database, dễ kiểm thử).
  *
  * - Gói tuần: 5 bữa, giảm 10%, dời miễn phí 1 lần, dùng trong 7 ngày.
- * - Gói tháng: 20 bữa, giảm 10%, dời miễn phí 3 lần, dùng trong 30 ngày.
+ * - Gói tháng: 20 bữa, giảm 14%, dời miễn phí 3 lần, dùng trong 30 ngày.
  * - Ngày ăn: báo dời / xếp ngày trước 20:00 hôm trước. Được dời tối đa đến hết hạn gói + 7 ngày.
  * - Dời quá số lần miễn phí → bữa đó MẤT CHIẾT KHẤU (trả thêm phần chênh với giá lẻ, mỗi bữa tối đa 1 lần)
  *   → tổng tiền không bao giờ vượt giá mua lẻ.
@@ -17,7 +17,7 @@
 
 const PLAN_TYPES = {
     week: { label: 'Gói tuần', meals: 5, discountPercent: 10, freePostpones: 1, validDays: 7 },
-    month: { label: 'Gói tháng', meals: 20, discountPercent: 10, freePostpones: 3, validDays: 30 },
+    month: { label: 'Gói tháng', meals: 20, discountPercent: 14, freePostpones: 3, validDays: 30 },
 };
 const GRACE_DAYS = 7;          // dời tối đa đến hết hạn + 7 ngày
 const CUTOFF_HOUR = 20;        // hạn chót 20:00 hôm trước

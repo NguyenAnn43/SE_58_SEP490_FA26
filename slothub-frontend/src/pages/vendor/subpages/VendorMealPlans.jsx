@@ -9,7 +9,7 @@ const WEEKDAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 const fmtDate = (key) => `${WEEKDAYS[new Date(`${key}T00:00:00Z`).getUTCDay()]} ${key.slice(8, 10)}/${key.slice(5, 7)}`;
 const TYPE_INFO = {
   week: { label: 'Gói tuần', desc: '5 bữa · giảm 10% · dời miễn phí 1 lần · dùng trong 7 ngày' },
-  month: { label: 'Gói tháng', desc: '20 bữa · giảm 10% · dời miễn phí 3 lần · dùng trong 30 ngày' },
+  month: { label: 'Gói tháng', desc: '20 bữa · giảm 14% · dời miễn phí 3 lần · dùng trong 30 ngày' },
 };
 
 const TABS = [

@@ -235,10 +235,10 @@ describe('Gói ăn tuần / tháng', () => {
     expect(order.pickupSlot).toBe(`${ctx.vendor.openTime} - ${ctx.vendor.closeTime}`);
     expect(order.pickupSlotId).toBeNull();
   });
-test('PLAN-13 Gói tuần và gói tháng đều giảm 10% so với giá lẻ', () => {
+test('PLAN-13 Gói tuần giảm 10%, gói tháng giảm 14% so với giá lẻ', () => {
     expect(R.PLAN_TYPES.week.discountPercent).toBe(10);
-    expect(R.PLAN_TYPES.month.discountPercent).toBe(10);
-    expect(R.quotePlan('month', 30000)).toMatchObject({ unitPrice: 27000, total: 540000, saving: 60000 });
+    expect(R.PLAN_TYPES.month.discountPercent).toBe(14);
+    expect(R.quotePlan('month', 30000)).toMatchObject({ unitPrice: 25800, total: 516000, saving: 84000 });
   });
 
   test('PLAN-14 Quầy xem đơn gói theo ngày: hôm nay có đơn Đang làm, ngày mai là bữa chờ tạo đơn', async () => {
