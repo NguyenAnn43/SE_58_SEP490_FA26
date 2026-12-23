@@ -461,8 +461,27 @@ test('PICK-12 Gửi email lỗi 2 lần vẫn giao món thành công, báo quầ
   expect(res.body.message).toContain('chưa gửi được email');
   expect((await Order.findById(id)).status).toBe('Completed');
   const log = await AuditLog.findOne({ action: 'EMAIL_FAILED', entityId: order._id });
-  expect(log.metadata).toMatchObject({ kind: 'PICKUP_COMPLETED', attempts: 2, error: 'Brevo trả lỗi 401: Key not found' });
+  expect(log.metadata).toMatchObject({ kind: 'PICKUP_COMPLETED', attempts: 1, error: 'Brevo trả lỗi 401: Key not found' }); // sai khoá → không thử lại
   expect(log.metadata.to).toMatch(/^.{2}\*\*\*@/);
+});
+
+test('PICK-16 Gửi email bị treo (SMTP bị chặn) → quầy vẫn nhận kết quả nhanh, ghi lỗi quá thời gian', async () => {
+  const ctx = await setup();
+  const order = await readyOrder(ctx);
+  process.env.EMAIL_SEND_TIMEOUT_MS = '300';
+  const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  sendEmail.mockImplementation((m) => (/Đã giao món/.test(m.subject) ? new Promise(() => {}) : Promise.resolve({})));
+  const started = Date.now();
+  const res = await confirmPickup(ctx, { qrData: String(order._id) }).finally(() => {
+    sendEmail.mockImplementation(async () => ({}));
+    delete process.env.EMAIL_SEND_TIMEOUT_MS;
+  });
+  spy.mockRestore();
+  expect(Date.now() - started).toBeLessThan(3000);
+  expect([res.statusCode, res.body.emailSent]).toEqual([200, false]);
+  expect((await Order.findById(order._id)).status).toBe('Completed');
+  const log = await AuditLog.findOne({ action: 'EMAIL_FAILED', entityId: order._id, 'metadata.kind': 'PICKUP_COMPLETED' });
+  expect(log.metadata).toMatchObject({ attempts: 1, error: expect.stringContaining('không xong') });
 });
 
 test('PICK-15 Lỗi gửi lần 1 → tự thử lại, sinh viên vẫn nhận email', async () => {
