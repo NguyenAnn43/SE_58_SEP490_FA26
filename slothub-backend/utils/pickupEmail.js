@@ -1,6 +1,9 @@
 const sendEmail = require('./sendEmail');
 const { getPickupCodeExpiresAt } = require('./pickupCode');
 
+// Luôn hiển thị giờ Việt Nam, không phụ thuộc múi giờ của máy chủ (Render chạy UTC)
+const VN_TZ = 'Asia/Ho_Chi_Minh';
+
 const formatPickupLine = (order) => {
   const slot = order.pickupSlot || '—';
   if (order.pickupSlotStartAt) {
@@ -9,6 +12,7 @@ const formatPickupLine = (order) => {
       weekday: 'short',
       day: '2-digit',
       month: '2-digit',
+      timeZone: VN_TZ,
     });
     return `${dateStr} · ${slot}`;
   }
@@ -21,7 +25,7 @@ const buildOrderBlock = (order, vendorName) => {
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(orderId)}`;
   const expiresAt = getPickupCodeExpiresAt(order);
   const expiresText = expiresAt
-    ? expiresAt.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
+    ? expiresAt.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', timeZone: VN_TZ })
     : 'hết ngày nhận món';
 
   const itemsHtml = (order.items || [])
@@ -152,7 +156,7 @@ const sendPickupCompletedEmail = async ({ user, order, vendorName = 'Quầy căn
   if (!user?.email || !order) return;
   const code = `#${String(order._id).slice(-6).toUpperCase()}`;
   const when = completedAt.toLocaleString('vi-VN', {
-    hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: VN_TZ,
   });
   const rows = (order.items || []).map((it) => `
       <tr>

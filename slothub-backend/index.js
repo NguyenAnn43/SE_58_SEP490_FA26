@@ -1,3 +1,6 @@
+// Server (Render) mặc định chạy giờ UTC — cố định giờ Việt Nam cho mọi phép tính / hiển thị giờ theo máy chủ
+process.env.TZ = process.env.TZ || 'Asia/Ho_Chi_Minh';
+
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
