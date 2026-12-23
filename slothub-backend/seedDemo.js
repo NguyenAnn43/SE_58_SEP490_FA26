@@ -221,8 +221,8 @@ const run = async () => {
 
         for (const it of stall.items) {
             const item = await MenuItem.create({
-                countInStock: 50,
-                dailyQuota: 100,
+                countInStock: 30,
+                dailyQuota: 30,
                 isAvailable: true,
                 ...it,
                 imageUrl: it.imageUrl || DISH_IMAGES[it.name] || '',

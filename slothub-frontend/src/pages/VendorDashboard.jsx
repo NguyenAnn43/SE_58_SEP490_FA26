@@ -86,7 +86,7 @@ const VendorDashboard = () => {
         category: category || 'Đồ ăn',
         imageUrl: imageUrl,
         vendorId: myVendor._id, // 👈 ĐÂY CHÍNH LÀ ĐIỂM CHUẨN XÁC: Gắn ID của Gian Hàng!
-        dailyQuota: 50
+        dailyQuota: 30
       };
 
       await api.post('/menuitems', newItemData);

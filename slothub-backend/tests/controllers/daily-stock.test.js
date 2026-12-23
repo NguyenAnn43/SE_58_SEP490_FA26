@@ -9,6 +9,7 @@ const { restockDaily, LOW_STOCK_THRESHOLD } = require('../../utils/menuStock');
 const { vnDateKey } = require('../../utils/mealPlanRules');
 const { useTestDb } = require('../helpers/db');
 const { makeUser, makeVendor, makeItem, makeSlot, fillCart, call } = require('../helpers/factory');
+const { applyDailyQuota } = require('../../scripts/setDailyQuota');
 
 useTestDb();
 
@@ -105,4 +106,34 @@ describe('Định mức món mỗi ngày', () => {
     expect(r.body.item.dailyQuota).toBe(25);
     expect(r.body.item.stockDay).toBe(vnDateKey());
   });
+test('STOCK-07 Món mới không nhập định mức → mặc định 30 phần/ngày', async () => {
+    const { owner } = await setup();
+    const r = await call(vendorCtl.addMenuItem, { user: owner, body: { name: 'Bún chả', price: 35000 } });
+    expect(r.statusCode).toBe(201);
+    expect(r.body.item.dailyQuota).toBe(30);
+    expect(r.body.item.countInStock).toBe(30);
+    const later = await call(vendorCtl.updateMenuItem, { user: owner, params: { id: String(r.body.item._id) }, body: { dailyQuota: 45 } });
+    expect(later.statusCode).toBe(200);
+    expect((await MenuItem.findById(r.body.item._id)).dailyQuota).toBe(45);
+  });
+
+  test('STOCK-08 Script đổi định mức cũ 100 → 30: giữ số đã bán hôm nay, không đè món quầy tự đặt', async () => {
+    const { vendor } = await setup({ dailyQuota: 100, countInStock: 88, stockDay: vnDateKey() });
+    const sold90 = await makeItem(vendor, { name: 'Bán gần hết', dailyQuota: 100, countInStock: 10, stockDay: vnDateKey() });
+    const old = await makeItem(vendor, { name: 'Chưa nạp hôm nay', dailyQuota: 100, countInStock: 3, stockDay: '2026-01-01' });
+    const custom = await makeItem(vendor, { name: 'Quầy tự đặt', dailyQuota: 60, countInStock: 60, stockDay: vnDateKey() });
+
+    const preview = await applyDailyQuota({ from: 100, to: 30 });
+    expect(preview).toHaveLength(3);
+    expect((await MenuItem.findById(old._id)).dailyQuota).toBe(100); // xem trước không ghi
+
+    await applyDailyQuota({ from: 100, to: 30, apply: true });
+    const q = async (it) => { const d = await MenuItem.findById(it._id); return [d.countInStock, d.dailyQuota]; };
+    const [dish] = await MenuItem.find({ dailyQuota: 30, countInStock: 18 }); // đã bán 12 → còn 30 − 12
+    expect(dish).toBeTruthy();
+    expect(await q(sold90)).toEqual([0, 30]);   // đã bán 90 > 30 → hết món hôm nay
+    expect(await q(old)).toEqual([30, 30]);     // chưa nạp hôm nay → đủ 30
+    expect(await q(custom)).toEqual([60, 60]);  // quầy tự đặt → giữ nguyên
+  });
 });
+

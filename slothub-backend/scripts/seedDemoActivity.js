@@ -210,7 +210,7 @@ const run = async () => {
         });
         await db.collection('menuitems').insertMany(stall.items.map((it) => ({
             ...it, vendor: vendor.insertedId, imageUrl: IMAGE_MAP[it.name] || '', isAvailable: true,
-            countInStock: 60, dailyQuota: 100, totalSold: 0, reviews: [], rating: 0, numReviews: 0,
+            countInStock: 30, dailyQuota: 30, totalSold: 0, reviews: [], rating: 0, numReviews: 0,
             createdAt: now, updatedAt: now, ...SEED_FLAG,
         })));
         EXISTING_DEMAND[stall.vendor.name] = stall.demand;
