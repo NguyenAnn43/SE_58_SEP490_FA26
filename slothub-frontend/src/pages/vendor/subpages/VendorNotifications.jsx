@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../../api/axios';
-import { Bell, ShoppingBag, CheckCircle2, Loader2, Info, Star, Wallet, Package } from 'lucide-react';
+import { Bell, ShoppingBag, CheckCircle2, Loader2, Info, Star, Wallet, Package, AlertTriangle } from 'lucide-react';
 
 const timeAgo = (dateStr) => {
   const diff = Date.now() - new Date(dateStr).getTime();
@@ -47,7 +47,7 @@ const VendorNotifications = ({ onGoOrders, onGoMenu, onGoWallet, onGoMealPlans }
   const handleClick = async (noti) => {
     if (!noti.isRead) await handleMarkAsRead(noti._id);
     if (noti.type === 'NEW_ORDER' && onGoOrders) onGoOrders();
-    if (noti.type === 'NEW_REVIEW' && onGoMenu) onGoMenu();
+    if ((noti.type === 'NEW_REVIEW' || noti.type === 'LOW_STOCK' || noti.type === 'SOLD_OUT') && onGoMenu) onGoMenu();
     if ((noti.type === 'PAYOUT_CONFIRMED' || noti.type === 'PAYOUT_REJECTED') && onGoWallet) onGoWallet();
     if (noti.type === 'MEAL_PLAN') {
       // Bữa gói hôm nay (có đơn) → mở Quản lý đơn; còn lại → mở tab Gói ăn
@@ -75,6 +75,14 @@ const VendorNotifications = ({ onGoOrders, onGoMenu, onGoWallet, onGoMealPlans }
       return (
         <div className="w-12 h-12 rounded-full bg-emerald-500/10 flex items-center justify-center text-emerald-400 border border-emerald-500/20 shadow-lg">
           <Package size={20} />
+        </div>
+      );
+    }
+    if (type === 'LOW_STOCK' || type === 'SOLD_OUT') {
+      const soldOut = type === 'SOLD_OUT';
+      return (
+        <div className={`w-12 h-12 rounded-full flex items-center justify-center border shadow-lg ${soldOut ? 'bg-red-500/10 text-red-400 border-red-500/20' : 'bg-amber-500/10 text-amber-400 border-amber-500/20'}`}>
+          <AlertTriangle size={20} />
         </div>
       );
     }
@@ -156,6 +164,10 @@ const VendorNotifications = ({ onGoOrders, onGoMenu, onGoWallet, onGoMealPlans }
                     ? 'border-green-500/40 shadow-lg shadow-green-500/10'
                     : noti.type === 'MEAL_PLAN'
                       ? 'border-emerald-500/40 shadow-lg shadow-emerald-500/10'
+                    : noti.type === 'SOLD_OUT'
+                      ? 'border-red-500/40 shadow-lg shadow-red-500/10'
+                    : noti.type === 'LOW_STOCK'
+                      ? 'border-amber-500/40 shadow-lg shadow-amber-500/10'
                     : 'border-[#F27124]/30 shadow-lg shadow-orange-500/5'
                 }`}
             >
@@ -164,9 +176,9 @@ const VendorNotifications = ({ onGoOrders, onGoMenu, onGoWallet, onGoMealPlans }
                 <div className="flex justify-between gap-2 items-start">
                   <h4 className={`font-black ${noti.isRead ? 'portal-muted' : 'text-[var(--portal-text)]'}`}>{noti.title}</h4>
                   {!noti.isRead && (
-                    <span className={`shrink-0 text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${noti.type === 'PAYOUT_CONFIRMED' ? 'bg-green-600 text-white' : noti.type === 'MEAL_PLAN' ? 'bg-emerald-600 text-white' : 'bg-[#F27124] text-white'
+                    <span className={`shrink-0 text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${noti.type === 'PAYOUT_CONFIRMED' ? 'bg-green-600 text-white' : noti.type === 'MEAL_PLAN' ? 'bg-emerald-600 text-white' : noti.type === 'SOLD_OUT' ? 'bg-red-600 text-white' : noti.type === 'LOW_STOCK' ? 'bg-amber-500 text-white' : 'bg-[#F27124] text-white'
                       }`}>
-                      {noti.type === 'PAYOUT_CONFIRMED' ? 'Chuyển khoản' : noti.type === 'MEAL_PLAN' ? 'Gói ăn' : 'Mới'}
+                      {noti.type === 'PAYOUT_CONFIRMED' ? 'Chuyển khoản' : noti.type === 'MEAL_PLAN' ? 'Gói ăn' : noti.type === 'SOLD_OUT' ? 'Hết món' : noti.type === 'LOW_STOCK' ? 'Sắp hết' : 'Mới'}
                     </span>
                   )}
                 </div>

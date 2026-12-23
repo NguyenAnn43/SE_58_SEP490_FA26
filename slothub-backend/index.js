@@ -50,6 +50,11 @@ connectDB();
 const { startVendorAutoResume } = require('./utils/vendorAutoResume');
 startVendorAutoResume();
 
+// Định mức món mỗi ngày: nạp lại số lượng đầu ngày (giờ VN) + báo chủ quầy khi món sắp hết / hết
+const { startDailyRestock, setStockIo } = require('./utils/menuStock');
+setStockIo(io);
+startDailyRestock();
+
 // Gói ăn tuần / tháng: mỗi phút tạo đơn ngày ăn, nhắc bữa chưa xếp ngày, đóng gói hết hạn
 const { startMealPlanJobs } = require('./utils/mealPlanJobs');
 startMealPlanJobs(app);

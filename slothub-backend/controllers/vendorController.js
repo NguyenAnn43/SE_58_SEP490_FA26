@@ -19,6 +19,8 @@ const {
     getVendorBestSelling
 } = require('../utils/vendorAnalytics');
 const { buildVendorExcelBuffer, buildExportFilename } = require('../utils/vendorExcelExport');
+const { parseStockNumber } = require('../utils/menuStock');
+const { vnDateKey } = require('../utils/mealPlanRules');
 
 // ========================================================
 // PHẦN 1: QUẢN LÝ THÔNG TIN GIAN HÀNG (PROFILE QUÁN)
@@ -491,6 +493,10 @@ const addMenuItem = async (req, res) => {
         if (!nut.ok) return res.status(400).json({ message: nut.message });
         const disc = parseDiscountInput(req.body);
         if (!disc.ok) return res.status(400).json({ message: disc.message });
+        // Định mức mỗi ngày (bỏ trống = mặc định của model); món mới có đủ định mức ngay hôm nay
+        const quota = parseStockNumber(req.body.dailyQuota, 'Định mức mỗi ngày');
+        if (!quota.ok) return res.status(400).json({ message: quota.message });
+        const dailyQuota = quota.value ?? MenuItem.schema.path('dailyQuota').defaultValue;
 
         const newItem = new MenuItem({
             vendor: vendor._id,
@@ -500,6 +506,9 @@ const addMenuItem = async (req, res) => {
             imageUrl,
             category,
             isAvailable: true,
+            dailyQuota,
+            countInStock: dailyQuota,
+            stockDay: vnDateKey(),
             ...(cal.calories !== undefined && { calories: cal.calories }),
             ...nut.set,
             ...disc.set
@@ -529,9 +538,19 @@ const updateMenuItem = async (req, res) => {
 
         const setFields = {};
         const unsetFields = {};
-        const allowed = ['name', 'price', 'description', 'imageUrl', 'category', 'isAvailable', 'countInStock', 'dailyQuota'];
+        const allowed = ['name', 'price', 'description', 'imageUrl', 'category', 'isAvailable'];
         for (const key of allowed) {
             if (req.body[key] !== undefined) setFields[key] = req.body[key];
+        }
+        // Số lượng: định mức mỗi ngày + số còn lại hôm nay (chỉnh tay → tính là đã nạp cho hôm nay)
+        const quota = parseStockNumber(req.body.dailyQuota, 'Định mức mỗi ngày');
+        if (!quota.ok) return res.status(400).json({ message: quota.message });
+        const left = parseStockNumber(req.body.countInStock, 'Số phần còn lại');
+        if (!left.ok) return res.status(400).json({ message: left.message });
+        if (quota.value !== undefined) setFields.dailyQuota = quota.value;
+        if (left.value !== undefined) {
+            setFields.countInStock = left.value;
+            setFields.stockDay = vnDateKey();
         }
         if (req.body.calories !== undefined) {
             const cal = parseCaloriesInput(req.body.calories);

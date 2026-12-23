@@ -323,12 +323,13 @@ describe('Stock reservations', () => {
     const { sv, vendor, dish, slot } = await setup();
     const last = await makeItem(vendor, { countInStock: 1 });
     await fillCart(sv, [[dish, 1], [last, 1]]);
-    const update = MenuItem.updateOne.bind(MenuItem);
-    const spy = jest.spyOn(MenuItem, 'updateOne').mockImplementation(async (filter, change) => {
-      if (change.$push && String(filter._id) === String(last._id)) {
-        await update({ _id: last._id }, { $set: { countInStock: 0 } });
+    // reserveStock giữ hàng bằng findOneAndUpdate (để biết số còn lại → báo sắp hết / hết món)
+    const reserve = MenuItem.findOneAndUpdate.bind(MenuItem);
+    const spy = jest.spyOn(MenuItem, 'findOneAndUpdate').mockImplementation((filter, change, opts) => {
+      if (change?.$push && String(filter._id) === String(last._id)) {
+        return MenuItem.updateOne({ _id: last._id }, { $set: { countInStock: 0 } }).then(() => reserve(filter, change, opts));
       }
-      return update(filter, change);
+      return reserve(filter, change, opts);
     });
     try {
       const r = await placeOrder(sv, dish, slot, { selectedMenuItemIds: [String(dish._id), String(last._id)] });

@@ -1,4 +1,5 @@
 const { reserveStock, finishStock, InsufficientStock } = require('./orderStock');
+const { flushStockAlerts } = require('./menuStock');
 const mongoose = require('mongoose');
 const MealPlan = require('../models/MealPlan');
 const MealPlanSubscription = require('../models/MealPlanSubscription');
@@ -362,6 +363,7 @@ const createMealOrder = async (sub, meal, menuItem, slotStartAt, slotEndAt, now)
         if (error instanceof InsufficientStock) return null;
         throw error;
     }
+    await flushStockAlerts([order]);
     await logOrderStatus({ orderId: order._id, fromStatus: null, toStatus: 'Processing', changedByRole: 'system', note: `Tự tạo từ ${sub.planName}` });
     return { order, created: true };
 };
