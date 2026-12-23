@@ -11,6 +11,7 @@ const planCtl = require('../../controllers/mealPlanController');
 const orderCtl = require('../../controllers/orderController');
 const svc = require('../../utils/mealPlanService');
 const R = require('../../utils/mealPlanRules');
+const MealPlanSubscription = require('../../models/MealPlanSubscription');
 const { useTestDb } = require('../helpers/db');
 const { makeUser, makeVendor, makeItem, makeSlot, call } = require('../helpers/factory');
 
@@ -294,5 +295,43 @@ test('PLAN-13 Gói tuần và gói tháng đều giảm 10% so với giá lẻ',
     expect(res.body[0].nextMealDate).toBe(R.addDays(ctx.today, 1));
     expect((await call(planCtl.vendorSubscriptions, { user: ctx.owner, query: { status: 'ended' } })).body).toHaveLength(0);
   });
+test('PLAN-17 Quầy mở cả ngày (00:00–00:00) → gói nhận tới 23:59, ngày ăn vẫn tạo đơn', async () => {
+    const sv = await makeUser('student', { walletBalance: 500000 });
+    const { owner, vendor } = await makeVendor({ openTime: '00:00', closeTime: '00:00' });
+    const dish = await makeItem(vendor, { price: 40000 });
+    const created = await call(planCtl.vendorCreatePlan, { user: owner, body: { type: 'month', menuItemId: String(dish._id) } });
+    await User.updateOne({ _id: sv._id }, { $set: { walletBalance: 1000000 } });
+    const today = R.vnDateKey(new Date());
+    const yesterday10 = new Date(Date.parse(`${R.addDays(today, -1)}T10:00:00+07:00`));
+    const { subscription } = await svc.subscribe({
+      userId: sv._id, planId: created.body.plan._id, startDate: today, dates: [today], agreeTerms: true, now: yesterday10,
+    });
+    expect([subscription.slotStart, subscription.slotEnd]).toEqual(['00:00', '23:59']);
+    const r = await svc.generateDueMeals({ now: new Date(Date.parse(`${today}T12:00:00+07:00`)) });
+    expect([r.ordered, r.moved]).toEqual([1, 0]);
+    const order = await Order.findOne({ user: sv._id });
+    expect(order.pickupSlot).toBe('00:00 - 23:59');
+    expect(order.pickupSlotEndAt.toISOString()).toBe(new Date(`${today}T23:59:00+07:00`).toISOString());
+  });
+
+  test('PLAN-18 Gói mua trước bản vá (lưu 00:00–00:00) vẫn tạo đơn đúng ngày + được sửa về 23:59', async () => {
+    const sv = await makeUser('student', { walletBalance: 500000 });
+    const { owner, vendor } = await makeVendor({ openTime: '00:00', closeTime: '00:00' });
+    const dish = await makeItem(vendor, { price: 40000 });
+    const created = await call(planCtl.vendorCreatePlan, { user: owner, body: { type: 'week', menuItemId: String(dish._id) } });
+    const today = R.vnDateKey(new Date());
+    const yesterday10 = new Date(Date.parse(`${R.addDays(today, -1)}T10:00:00+07:00`));
+    const { subscription } = await svc.subscribe({
+      userId: sv._id, planId: created.body.plan._id, startDate: today, dates: [today, R.addDays(today, 1)], agreeTerms: true, now: yesterday10,
+    });
+    await MealPlanSubscription.updateOne({ _id: subscription._id }, { $set: { slotEnd: '00:00' } }); // dữ liệu cũ
+    const r = await svc.generateDueMeals({ now: new Date(Date.parse(`${today}T09:00:00+07:00`)) });
+    expect([r.ordered, r.moved]).toEqual([1, 0]);
+    expect((await Order.findOne({ user: sv._id })).pickupSlot).toBe('00:00 - 23:59');
+    expect(await svc.fixAllDayPickupEnd()).toBe(1);
+    expect((await MealPlanSubscription.findById(subscription._id)).slotEnd).toBe('23:59');
+    expect(await svc.fixAllDayPickupEnd()).toBe(0);
+  });
 });
+
 

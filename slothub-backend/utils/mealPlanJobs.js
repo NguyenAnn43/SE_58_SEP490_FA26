@@ -1,4 +1,4 @@
-const { runMealPlanJobs } = require('./mealPlanService');
+const { runMealPlanJobs, fixAllDayPickupEnd } = require('./mealPlanService');
 
 const INTERVAL_MS = 60 * 1000;
 let running = false;
@@ -24,7 +24,16 @@ const tick = async (app) => {
 };
 
 const startMealPlanJobs = (app) => {
-    setTimeout(() => tick(app), 5000); // đợi kết nối DB
+    setTimeout(async () => {
+        // Một lần khi khởi động: gói cũ lưu giờ nhận 00:00–00:00 → 00:00–23:59
+        try {
+            const n = await fixAllDayPickupEnd();
+            if (n) console.log(`🍱 [Gói ăn] sửa giờ nhận cả ngày cho ${n} gói (→ 23:59)`);
+        } catch (err) {
+            console.error('[mealPlanJobs] sửa giờ nhận', err.message);
+        }
+        tick(app);
+    }, 5000); // đợi kết nối DB
     return setInterval(() => tick(app), INTERVAL_MS);
 };
 
