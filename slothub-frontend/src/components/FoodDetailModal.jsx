@@ -4,9 +4,10 @@ import api, { getShared } from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import FavoriteButton from './FavoriteButton';
 import PriceTag, { hasDiscount, formatDiscountEnd } from './PriceTag';
+import { LOW_STOCK_LEFT } from './FoodCard';
 import {
   X, Store, Flame, Plus, Minus, ShoppingCart, Star,
-  Loader2, Clock, ShieldCheck, MessageSquare
+  Loader2, Clock, ShieldCheck, MessageSquare, Package
 } from 'lucide-react';
 
 const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUpdated }) => {
@@ -83,6 +84,8 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
 
   const isVendorClosed = item?.vendorIsOpen === false;
   const isOutOfStock = !item || item.isAvailable === false || item.countInStock <= 0 || isVendorClosed;
+  // Số phần còn lại hôm nay — giới hạn luôn số lượng được chọn
+  const stockLeft = item && typeof item.countInStock === 'number' && !isOutOfStock ? item.countInStock : null;
   const reviews = [...(item?.reviews || [])].reverse().slice(0, 8);
 
   const reviewerName = (r) => r.name || r.user?.name || 'Khách hàng';
@@ -185,6 +188,13 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
                 </p>
               )}
 
+              {stockLeft !== null && (
+                <p data-testid="stock-left" className={`text-xs font-bold flex items-center gap-1.5 px-3 py-2 rounded-xl ${stockLeft <= LOW_STOCK_LEFT ? 'bg-red-50 text-red-600' : 'bg-green-50 text-green-700'}`}>
+                  <Package size={14} />
+                  {stockLeft <= LOW_STOCK_LEFT ? `Chỉ còn ${stockLeft} phần hôm nay — đặt sớm kẻo hết` : `Còn ${stockLeft} phần hôm nay`}
+                </p>
+              )}
+
               <p className="text-sm text-gray-600 leading-relaxed">
                 {item.description || 'Món ngon tại CanTeen — đặt nhanh, nhận đúng giờ slot.'}
               </p>
@@ -255,8 +265,8 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
                 <span className="w-8 text-center font-black text-sm">{quantity}</span>
                 <button
                   type="button"
-                  onClick={() => setQuantity((q) => q + 1)}
-                  disabled={isOutOfStock}
+                  onClick={() => setQuantity((q) => (stockLeft !== null ? Math.min(stockLeft, q + 1) : q + 1))}
+                  disabled={isOutOfStock || (stockLeft !== null && quantity >= stockLeft)}
                   className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-orange-50 disabled:opacity-40"
                 >
                   <Plus size={16} />

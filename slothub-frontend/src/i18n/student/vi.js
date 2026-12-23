@@ -315,6 +315,8 @@ const vi = {
     bestsellerWeek: 'Bán chạy tuần này',
     bestsellerMonth: 'Bán chạy',
     soldCount: '{{count}} phần đã bán',
+    stockLeft: 'Còn {{count}} phần',
+    stockLow: 'Chỉ còn {{count}} phần',
     discountUntil: 'Giảm đến {{time}}',
   },
   paymentResult: {
