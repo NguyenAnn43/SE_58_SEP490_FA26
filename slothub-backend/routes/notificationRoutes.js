@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { protect } = require('../middlewares/authMiddleware');
+const { protect, authorize } = require('../middlewares/authMiddleware');
 const { 
     getMyNotifications, 
     markAsRead, 
@@ -20,7 +20,7 @@ router.put('/read-all', markAllAsRead);
 // [PUT] Đánh dấu đã đọc 1 tin
 router.put('/:id/read', markAsRead);
 
-// [POST] Tạo thông báo (Dùng để Admin bắn tin, hoặc gọi nội bộ từ server)
-router.post('/', createNotification);
+// [POST] Tạo thông báo — chỉ Admin (chặn tài khoản khác giả thông báo hệ thống gửi người khác)
+router.post('/', authorize('admin'), createNotification);
 
 module.exports = router;

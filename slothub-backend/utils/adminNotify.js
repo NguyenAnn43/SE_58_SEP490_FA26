@@ -1,4 +1,5 @@
 const Notification = require('../models/Notification');
+const User = require('../models/User');
 
 /**
  * Ghi thông báo cho admin (dashboard + chuông thông báo).
@@ -17,7 +18,9 @@ const notifyAdmin = async (req, { title, message, type = 'SYSTEM', actionLink = 
 
         const io = req?.app?.get('socketio');
         if (io) {
-            io.emit('admin_notification', noti);
+            // Chỉ gửi tới room của các tài khoản admin, không phát cho mọi kết nối
+            const admins = await User.find({ role: 'admin' }).select('_id').lean();
+            if (admins.length) io.to(admins.map((a) => `user_${a._id}`)).emit('admin_notification', noti);
         }
         return noti;
     } catch (err) {

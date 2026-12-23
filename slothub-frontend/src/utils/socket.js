@@ -2,8 +2,9 @@ import { io } from 'socket.io-client';
 
 const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 // Mặc định lấy theo REACT_APP_API_URL (bỏ đuôi /api) → chỉ cần đặt 1 biến khi deploy
-const SOCKET_URL = process.env.REACT_APP_SOCKET_URL
-  || (process.env.REACT_APP_API_URL && process.env.REACT_APP_API_URL.replace(/\/api\/?$/, ''))
+// trim(): "…/api\n" (dính xuống dòng khi dán vào Vercel) sẽ không bỏ được đuôi /api → socket vào nhầm namespace /api
+const SOCKET_URL = (process.env.REACT_APP_SOCKET_URL || '').trim()
+  || (process.env.REACT_APP_API_URL || '').trim().replace(/\/api\/?$/, '')
   || (isLocalhost ? 'http://localhost:5000' : 'https://se-58-sep490-fa26.onrender.com');
 
 let socket = null;

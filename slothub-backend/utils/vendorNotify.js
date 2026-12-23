@@ -53,6 +53,7 @@ const notifyVendorNewOrder = async (req, order, student) => {
             isRead: false,
         });
 
+        // Chỉ gửi vào room riêng của chủ quầy (client join `user_<id>`) — io.emit sẽ phát tên SV/số tiền cho mọi kết nối
         const io = req?.app?.get('socketio');
         if (io) {
             const payload = {
@@ -63,8 +64,8 @@ const notifyVendorNewOrder = async (req, order, student) => {
                 vendorName: vendor.name,
                 orderTotal: payable,
             };
-            io.emit(`vendor_notification_${String(vendor.owner)}`, payload);
-            io.emit(`new_order_${String(vendor._id)}`, {
+            io.to(`user_${String(vendor.owner)}`).emit(`vendor_notification_${String(vendor.owner)}`, payload);
+            io.to(`user_${String(vendor.owner)}`).emit(`new_order_${String(vendor._id)}`, {
                 orderId: String(orderData._id || order._id),
                 vendorId: String(vendor._id),
                 type: 'NEW_ORDER',
@@ -102,7 +103,7 @@ const notifyVendorNewReview = async (req, menuItem, review, student) => {
 
         const io = req?.app?.get('socketio');
         if (io) {
-            io.emit(`vendor_notification_${vendor.owner}`, noti);
+            io.to(`user_${vendor.owner}`).emit(`vendor_notification_${vendor.owner}`, noti);
         }
         return noti;
     } catch (err) {
@@ -138,7 +139,7 @@ const notifyVendorPayoutConfirmed = async (req, transaction, vendorUser) => {
         const io = req?.app?.get('socketio');
         if (io) {
             const payload = typeof noti.toObject === 'function' ? noti.toObject() : noti;
-            io.emit(`vendor_notification_${String(ownerId)}`, payload);
+            io.to(`user_${String(ownerId)}`).emit(`vendor_notification_${String(ownerId)}`, payload);
         }
         return noti;
     } catch (err) {
@@ -170,7 +171,7 @@ const notifyVendorPayoutRejected = async (req, transaction, vendorUser) => {
         const io = req?.app?.get('socketio');
         if (io) {
             const payload = typeof noti.toObject === 'function' ? noti.toObject() : noti;
-            io.emit(`vendor_notification_${String(ownerId)}`, payload);
+            io.to(`user_${String(ownerId)}`).emit(`vendor_notification_${String(ownerId)}`, payload);
         }
         return noti;
     } catch (err) {
@@ -200,7 +201,7 @@ const notifyVendorMealPlan = async (req, sub, { title, message, orderId = null }
         const io = req?.app?.get('socketio');
         if (io) {
             const payload = typeof noti.toObject === 'function' ? noti.toObject() : noti;
-            io.emit(`vendor_notification_${String(vendor.owner)}`, payload);
+            io.to(`user_${String(vendor.owner)}`).emit(`vendor_notification_${String(vendor.owner)}`, payload);
         }
         return noti;
     } catch (err) {

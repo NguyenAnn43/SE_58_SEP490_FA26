@@ -249,7 +249,7 @@ const Login = () => {
                   <img src="https://www.svgrepo.com/show/475656/google-color.svg" className="h-5 w-5 mr-3 transition-transform group-hover:scale-110" alt="Google" />
                   Tiếp tục với Google
                 </button>
-                <p className="text-center text-[11px] text-gray-400 font-bold mt-3 uppercase tracking-wider">Đăng nhập bằng GmailGoogle</p>
+                <p className="text-center text-[11px] text-gray-400 font-bold mt-3 uppercase tracking-wider">Đăng nhập bằng tài khoản Google</p>
               </div>
 
               <div className="flex items-center gap-4 mb-8 opacity-60">

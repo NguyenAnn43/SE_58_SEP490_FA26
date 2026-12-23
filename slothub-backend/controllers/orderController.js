@@ -842,7 +842,7 @@ const cancelMyOrder = async (req, res) => {
         if (vendor?.owner) {
             const io = req.app.get('socketio');
             if (io) {
-                io.emit(`notification_${vendor.owner}`, {
+                io.to(`user_${vendor.owner}`).emit(`notification_${vendor.owner}`, {
                     title: 'Khách hủy đơn',
                     message: `Đơn #${String(order._id).slice(-6)} đã bị hủy${refundAmount ? ` — hoàn ${refundPercent}%` : ' — không hoàn tiền'}.`,
                     type: 'ORDER_CANCELLED',
