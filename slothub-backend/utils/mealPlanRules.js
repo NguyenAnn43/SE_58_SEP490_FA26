@@ -35,6 +35,14 @@ const addDays = (key, n) => new Date(new Date(`${key}T00:00:00Z`).getTime() + n 
 const diffDays = (a, b) => Math.round((new Date(`${a}T00:00:00Z`) - new Date(`${b}T00:00:00Z`)) / DAY_MS); // a - b
 /** Thời điểm cụ thể của 'HH:mm' trong ngày key (giờ VN) */
 const atVnTime = (key, hhmm = '00:00') => new Date(`${key}T${hhmm}:00+07:00`);
+/**
+ * Giờ kết thúc nhận món của gói. Quầy mở cả ngày (giờ mở = giờ đóng, VD 00:00–00:00) hoặc qua đêm
+ * (giờ đóng ≤ giờ mở) → nhận tới 23:59 cùng ngày ăn; không thì giữ nguyên.
+ */
+const ALL_DAY_END = '23:59';
+const hhmmToMin = (t) => { const [h, m] = String(t || '').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+const pickupEndOf = (start, end) => (hhmmToMin(end) <= hhmmToMin(start) ? ALL_DAY_END : end);
+
 /** Thứ trong tuần (0 = CN … 6 = T7) của ngày key */
 const weekdayOf = (key) => new Date(`${key}T00:00:00Z`).getUTCDay();
 
@@ -138,7 +146,7 @@ const computeClose = (sub, { mode, now = new Date() }) => {
 
 module.exports = {
     PLAN_TYPES, GRACE_DAYS, CUTOFF_HOUR, LATE_CANCEL_DAYS, LATE_REFUND_RATE,
-    isDateKey, vnDateKey, addDays, diffDays, atVnTime, weekdayOf,
+    isDateKey, vnDateKey, addDays, diffDays, atVnTime, weekdayOf, ALL_DAY_END, pickupEndOf,
     cutoffFor, isSchedulable, earliestSchedulableDate,
     unitPriceOf, quotePlan, mealPaid, postponePenalty,
     OPEN_MEAL_STATUSES, isOpenMeal, validateNewMealDate, computeClose,

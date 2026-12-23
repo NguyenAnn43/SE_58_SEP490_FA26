@@ -136,7 +136,9 @@ const subscribe = async ({ userId, planId, pickupSlotId, startDate, dates = [], 
         pickup = { pickupSlot: slot._id, slotStart: slot.startTime, slotEnd: slot.endTime };
     } else {
         // Không chọn khung giờ → nhận món trong giờ mở cửa của quầy
-        pickup = { pickupSlot: null, slotStart: plan.vendor.openTime || '07:00', slotEnd: plan.vendor.closeTime || '21:00' };
+        const slotStart = plan.vendor.openTime || '07:00';
+        // Quầy mở cả ngày (00:00–00:00) → nhận tới 23:59 cùng ngày
+        pickup = { pickupSlot: null, slotStart, slotEnd: R.pickupEndOf(slotStart, plan.vendor.closeTime || '21:00') };
     }
 
     const cfg = R.PLAN_TYPES[plan.type];
@@ -318,7 +320,7 @@ const cancelSubscription = async ({ userId, subId, now = new Date(), req = null 
 /** Quầy phục vụ được bữa này không (quầy hoạt động, khung giờ trong giờ mở cửa, không tạm tắt qua giờ nhận) */
 const vendorServes = (vendor, sub, slotStartAt) => {
     if (!vendor || vendor.isActive === false) return false;
-    if (!isVendorOpenForTimeRange(vendor.openTime, vendor.closeTime, sub.slotStart, sub.slotEnd)) return false;
+    if (!isVendorOpenForTimeRange(vendor.openTime, vendor.closeTime, sub.slotStart, R.pickupEndOf(sub.slotStart, sub.slotEnd))) return false;
     if (vendor.isPaused && (!vendor.pausedUntil || new Date(vendor.pausedUntil) > slotStartAt)) return false;
     return true;
 };
@@ -344,7 +346,7 @@ const createMealOrder = async (sub, meal, menuItem, slotStartAt, slotEndAt, now)
         totalPrice: paid,
         note: `Bữa ${sub.planName} (${sub.meals.filter((m) => m.status === 'ORDERED').length + 1}/${sub.mealsCount})`,
         deliveryType: 'pickup',
-        pickupSlot: `${sub.slotStart} - ${sub.slotEnd}`,
+        pickupSlot: `${sub.slotStart} - ${R.pickupEndOf(sub.slotStart, sub.slotEnd)}`,
         pickupSlotId: sub.pickupSlot,
         pickupSlotStartAt: slotStartAt, pickupSlotEndAt: slotEndAt, pickupDay: 'today',
         paymentMethod: 'wallet', paymentStatus: 'Paid',
@@ -389,7 +391,8 @@ const generateDueMeals = async ({ now = new Date(), req = null } = {}) => {
 
             for (const meal of due) {
                 const slotStartAt = R.atVnTime(meal.date, sub.slotStart);
-                const slotEndAt = R.atVnTime(meal.date, sub.slotEnd);
+                // Gói mua trước khi sửa có thể lưu 00:00–00:00 (quầy mở cả ngày) → hết giờ nhận là 23:59 cùng ngày
+                const slotEndAt = R.atVnTime(meal.date, R.pickupEndOf(sub.slotStart, sub.slotEnd));
                 const serviceable = now < slotEndAt && menuItem && menuItem.isAvailable !== false && vendorServes(vendor, sub, slotStartAt);
 
                 const resultOrder = serviceable
@@ -499,6 +502,18 @@ const sendReminders = async ({ now = new Date(), req = null } = {}) => {
     return { sent };
 };
 
+/**
+ * Sửa dữ liệu gói mua trước bản vá: giờ nhận 00:00–00:00 (quầy mở cả ngày) → 00:00–23:59,
+ * để thông báo / email / màn hình quầy hiện đúng giờ. Chạy được nhiều lần (không đổi gì nếu đã đúng).
+ */
+const fixAllDayPickupEnd = async () => {
+    const r = await MealPlanSubscription.updateMany(
+        { status: 'ACTIVE', $expr: { $lte: ['$slotEnd', '$slotStart'] } },
+        { $set: { slotEnd: R.ALL_DAY_END } },
+    );
+    return r.modifiedCount || 0;
+};
+
 const runMealPlanJobs = async (opts = {}) => {
     const generated = await generateDueMeals(opts);
     const reminders = await sendReminders(opts);
@@ -518,5 +533,6 @@ module.exports = {
     closeExpired,
     sendReminders,
     runMealPlanJobs,
+    fixAllDayPickupEnd,
     creditVendorRevenue,
 };
