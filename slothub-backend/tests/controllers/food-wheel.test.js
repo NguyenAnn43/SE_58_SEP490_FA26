@@ -133,3 +133,90 @@ describe('Vòng quay chọn món (chatbot)', () => {
     expect(turn.reply).toMatch(/chưa có món/);
   });
 });
+
+describe('Slot AI phản hồi nhanh', () => {
+  test('Chào hỏi không gọi Gemini hoặc tải thực đơn', async () => {
+    const spy = jest.spyOn(require('../../models/MenuItem'), 'find');
+    try {
+      expect((await handleChatTurn({ message: 'Xin chào!' })).reply).toContain('Chào');
+      expect(spy).not.toHaveBeenCalled();
+      expect(generateWithFallback).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
+
+  test('Lọc giá và tìm đúng tên món không gọi Gemini', async () => {
+    const { vendor } = await makeVendor();
+    await makeItem(vendor, { name: 'Cơm gà', price: 25000 });
+    await makeItem(vendor, { name: 'Cơm cá', price: 30000 });
+    for (const message of ['Món dưới 30k', 'Tìm cơm gà', 'Món rẻ nhất']) {
+      const turn = await handleChatTurn({ message });
+      expect(turn.suggestions[0].name).toBe('Cơm gà');
+      if (message === 'Món dưới 30k') expect(turn.suggestions).toHaveLength(1);
+    }
+    expect(generateWithFallback).not.toHaveBeenCalled();
+  });
+
+  test('Yêu cầu đặt món vẫn phân tích qua Gemini', async () => {
+    geminiSays({ action: 'clarify', clarifyQuestion: 'Bạn chọn giờ nào?' });
+    const deadline = Date.now() + 12000;
+    const turn = await handleChatTurn({ message: 'Đặt 2 cơm gà', deadline });
+    expect(turn.reply).toContain('chọn giờ');
+    expect(generateWithFallback.mock.calls[0][2]).toBe(deadline);
+  });
+});
+
+describe('Lọc món cơm trước khi so sánh calo', () => {
+  test('Không lấy món ăn kèm, món thiếu calo hoặc hết hàng', async () => {
+    const { vendor } = await makeVendor({ name: 'Quầy cơm' });
+    await makeItem(vendor, { name: 'Đậu Hũ Sốt Cà', description: 'Đậu hũ ăn kèm cơm', calories: 350 });
+    await makeItem(vendor, { name: 'Cơm gà', calories: 520 });
+    await makeItem(vendor, { name: 'Cơm rau củ', calories: 410 });
+    await makeItem(vendor, { name: 'Cơm thêm', calories: 100 });
+    await makeItem(vendor, { name: 'Cơm cá', calories: 300, countInStock: 0 });
+    await makeItem(vendor, { name: 'Cơm tấm' });
+    const turn = await handleChatTurn({ message: 'Tôi cần gợi ý cơm ít calo' });
+    expect(turn.suggestions.map(m => m.name)).toEqual(['Cơm rau củ']);
+    expect(generateWithFallback).not.toHaveBeenCalled();
+  });
+  test('Gemini chỉ trả danh mục Cơm nhưng không có suất cơm', async () => {
+    const { vendor } = await makeVendor();
+    await makeItem(vendor, { name: 'Đậu Hũ Sốt Cà', description: 'ăn kèm cơm', calories: 350 });
+    geminiSays({ action: 'search', criteria: { category: 'Cơm', sortBy: 'calories_asc' } });
+    const turn = await handleChatTurn({ message: 'Có cơm ít calo nào không?' });
+    expect(turn.suggestions).toEqual([]);
+    expect(turn.reply).toContain('chưa tìm thấy món cơm');
+  });
+});
+
+describe('Ngưỡng kcal theo khẩu phần', () => {
+  test('Lọc đúng tại mỗi mốc, phân biệt xếp hạng và ngưỡng', async () => {
+    const { vendor } = await makeVendor();
+    for (const calories of [299, 300, 449, 450, 649, 650, 849, 850]) {
+      await makeItem(vendor, { name: 'Cơm ' + calories, calories });
+    }
+    await makeItem(vendor, { name: 'Trà', category: 'Đồ uống', calories: 30 });
+    for (const [message, values] of [
+      ['Món rất ít calo', [299]],
+      ['Món ít calo', [299, 300, 449]],
+      ['Cơm calo trung bình', [450, 649]],
+      ['Cơm nhiều calo', [850, 849, 650]],
+      ['Cơm rất nhiều calo', [850]],
+      ['Cơm dưới 450 kcal', [299, 300, 449]],
+      ['Cơm tối đa 450 kcal', [299, 300, 449, 450]],
+      ['Cơm ít calo nhất', [299, 300, 449, 450]],
+      ['Cơm nhiều calo nhất', [850, 849, 650, 649]],
+    ]) {
+      const turn = await handleChatTurn({ message });
+      expect([message, turn.suggestions.map(m => m.calories)]).toEqual([message, values]);
+    }
+    expect(generateWithFallback).not.toHaveBeenCalled();
+  });
+  test('Không đưa món vượt ngưỡng vào thẻ gợi ý', async () => {
+    const { vendor } = await makeVendor();
+    await makeItem(vendor, { name: 'Cơm gà', calories: 520 });
+    const turn = await handleChatTurn({ message: 'Gợi ý cơm ít calo' });
+    expect(turn.suggestions).toEqual([]);
+    expect(turn.reply).toContain('450 kcal');
+    expect(turn.reply).toContain('520 kcal');
+  });
+});
