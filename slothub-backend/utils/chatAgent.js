@@ -97,7 +97,7 @@ const itemCard = (m, extra = {}) => {
 
 // ===================== 1) LLM PHÂN TÍCH CÂU CHAT =====================
 
-const interpret = async (message, ctx, catalog) => {
+const interpret = async (message, ctx, catalog, deadline) => {
     const menuLines = catalog.menuItems.map((m) => [
         m._id, m.name, m.vendor?.name || '', m.discountPercent ? `${m.price}đ (đang giảm ${m.discountPercent}%, giá gốc ${m.originalPrice}đ)` : `${m.price}đ`,
         m.calories != null ? `${m.calories}kcal` : 'chưa có kcal',
@@ -179,7 +179,7 @@ Quy tắc: chỉ dùng id có trong THỰC ĐƠN; không bịa món; "món này"
         responseMimeType: 'application/json',
         temperature: 0.1,
         maxOutputTokens: 2048,
-    });
+    }, deadline);
     let text = result.response.text().trim();
     text = text.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
     const parsed = JSON.parse(text);
@@ -538,7 +538,36 @@ const applyIntentToDraft = (intent, draft, catalog, { bestItems = [] } = {}) => 
  * @returns {Promise<null | { reply, suggestions?, draft?, criteria?, confirm? }>}
  *          null = để controller trả lời như câu hỏi chung (LLM tư vấn tự do)
  */
-const handleChatTurn = async ({ message, context = {}, user }) => {
+// Only match complete phrases. Never infer a purchase or confirmation locally.
+const quickIntent = (text, catalog) => {
+    if (/^(hom nay an gi|khong biet an gi|quay vong quay|quay mon|random)$/.test(text)) {
+        return { action: 'spin_wheel', criteria: {} };
+    }
+    const budget = text.match(/^(?:goi y |tim |cho minh |co )?mon(?: an)?(?: nao)? (duoi|toi da|khong qua) ([0-9]{1,4}) *(?:k|nghin|ngan)$/);
+    const search = criteria => ({ action: 'search', criteria, resetCriteria: true });
+    if (budget && Number(budget[2]) > 0) {
+        return search({ maxPrice: Number(budget[2]) * 1000 - (budget[1] === 'duoi' ? 1 : 0) });
+    }
+    if (/^(?:tim |goi y )?mon(?: an)? (re nhat|it calo nhat)$/.test(text)) {
+        return search({ sortBy: inferSortBy(text) });
+    }
+    const name = text.replace(/^(?:tim |gia )/, '');
+    if (catalog.menuItems.some(item => normalize(item.name) === name)) {
+        return search({ keywords: [name] });
+    }
+    return null;
+};
+
+const handleChatTurn = async ({ message, context = {}, user, deadline }) => {
+    const text = normalize(message).replace(/[.!?]+$/, '').trim();
+    if (/^(xin chao|chao|hi|hello)( ban| slot ?ai)?$/.test(text)) {
+        return { reply: 'Chào bạn! Bạn muốn tìm món gì? Thử hỏi “Món dưới 30k” hoặc “Món ít calo nhất” nhé.' };
+    }
+    if (/^(cam on( ban)?|thanks|thank you)$/.test(text)) return { reply: 'Không có gì, chúc bạn ngon miệng!' };
+    if (/^(co (ho tro )?)?(thanh toan tien mat|tra tien mat|cod)( duoc)?( khong)?$/.test(text)) {
+        return { reply: 'SlotHub chưa hỗ trợ tiền mặt. Bạn có thể thanh toán bằng ' + getPaymentMethods().map(p => p.label).join(' hoặc ') + '.' };
+    }
+    if (!context.draft?.items?.length && /^(cach|huong dan|lam sao de) (huy don|nap tien|dang ky|doi mat khau|nhan mon)$/.test(text)) return null;
     const catalog = await loadCatalog();
     const ctx = {
         suggestions: (Array.isArray(context.suggestions) ? context.suggestions : [])
@@ -550,16 +579,16 @@ const handleChatTurn = async ({ message, context = {}, user }) => {
     };
 
     // "Không biết ăn gì" → vòng quay; AI chỉ dùng để lấy thêm tiêu chí (giá, calo...), AI lỗi vẫn quay được
-    let intent;
-    if (isWheelRequest(message)) {
+    let intent = ctx.draft.items.length || Object.keys(ctx.criteria).length ? null : quickIntent(text, catalog);
+    if (!intent && isWheelRequest(message)) {
         try {
-            intent = await interpret(message, ctx, catalog);
+            intent = await interpret(message, ctx, catalog, deadline);
         } catch (err) {
             intent = { criteria: {} };
         }
         intent.action = 'spin_wheel';
-    } else {
-        intent = await interpret(message, ctx, catalog);
+    } else if (!intent) {
+        intent = await interpret(message, ctx, catalog, deadline);
     }
 
     if (intent.action === 'spin_wheel') {

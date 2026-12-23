@@ -20,6 +20,7 @@ const getOptionalUser = async (req) => {
 const chatWithAI = async (req, res) => {
     try {
         const { message } = req.body;
+        const deadline = Date.now() + 12000;
 
         // Đổi 'message' thành 'reply' để Frontend hiển thị được trong khung chat
         if (!message) {
@@ -30,10 +31,11 @@ const chatWithAI = async (req, res) => {
         // context = { suggestions, draft, criteria } do frontend gửi để giữ ngữ cảnh hội thoại
         try {
             const user = await getOptionalUser(req);
-            const turn = await handleChatTurn({ message, context: req.body.context || {}, user });
+            const turn = await handleChatTurn({ message, context: req.body.context || {}, user, deadline });
             if (turn) return res.status(200).json(turn);
         } catch (err) {
-            // AI quá tải / JSON hỏng → trả lời như câu hỏi thường bên dưới
+            if (err.code === 'GEMINI_TIMEOUT' || err.status === 429 || err.status >= 500) throw err;
+            // JSON hỏng → trả lời như câu hỏi thường bên dưới
             console.error('⚠️ Lỗi trợ lý đặt món:', err.message);
         }
 
@@ -71,7 +73,7 @@ QUY TẮC BẮT BUỘC:
 Câu hỏi sinh viên: "${message}"
 `;
 
-        const { result } = await generateWithFallback(systemPrompt, generationConfig);
+        const { result } = await generateWithFallback(systemPrompt, generationConfig, deadline);
         const aiResponse = result.response.text();
 
         // Món thật được nhắc trong câu trả lời → frontend hiện thẻ món + nút "Thêm vào giỏ"
@@ -89,6 +91,10 @@ Câu hỏi sinh viên: "${message}"
         });
     } catch (error) {
         console.error('❌ Lỗi khi gọi Gemini AI:', error.message);
+
+        if (error.code === 'GEMINI_TIMEOUT') {
+            return res.status(504).json({ reply: 'Slot AI phản hồi chậm. Bạn thử lại hoặc hỏi ngắn gọn như “Món dưới 30k” nhé.' });
+        }
 
         // 🛡️ BẮT LỖI 429: Hết lượt gọi (Rate Limit)
         if (error.status === 429 || error.message.includes('429')) {

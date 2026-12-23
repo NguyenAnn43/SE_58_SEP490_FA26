@@ -133,3 +133,34 @@ describe('Vòng quay chọn món (chatbot)', () => {
     expect(turn.reply).toMatch(/chưa có món/);
   });
 });
+
+describe('Slot AI phản hồi nhanh', () => {
+  test('Chào hỏi không gọi Gemini hoặc tải thực đơn', async () => {
+    const spy = jest.spyOn(require('../../models/MenuItem'), 'find');
+    try {
+      expect((await handleChatTurn({ message: 'Xin chào!' })).reply).toContain('Chào');
+      expect(spy).not.toHaveBeenCalled();
+      expect(generateWithFallback).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
+
+  test('Lọc giá và tìm đúng tên món không gọi Gemini', async () => {
+    const { vendor } = await makeVendor();
+    await makeItem(vendor, { name: 'Cơm gà', price: 25000 });
+    await makeItem(vendor, { name: 'Cơm cá', price: 30000 });
+    for (const message of ['Món dưới 30k', 'Tìm cơm gà', 'Món rẻ nhất']) {
+      const turn = await handleChatTurn({ message });
+      expect(turn.suggestions[0].name).toBe('Cơm gà');
+      if (message === 'Món dưới 30k') expect(turn.suggestions).toHaveLength(1);
+    }
+    expect(generateWithFallback).not.toHaveBeenCalled();
+  });
+
+  test('Yêu cầu đặt món vẫn phân tích qua Gemini', async () => {
+    geminiSays({ action: 'clarify', clarifyQuestion: 'Bạn chọn giờ nào?' });
+    const deadline = Date.now() + 12000;
+    const turn = await handleChatTurn({ message: 'Đặt 2 cơm gà', deadline });
+    expect(turn.reply).toContain('chọn giờ');
+    expect(generateWithFallback.mock.calls[0][2]).toBe(deadline);
+  });
+});

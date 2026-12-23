@@ -34,13 +34,14 @@ const isRetryable = (error) => [429, 500, 503, 504].includes(getStatus(error));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const withTimeout = (promise, ms) => {
+const withTimeout = (promise, ms, controller) => {
     let timer;
     const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => {
             const err = new Error(`Gemini quá ${ms / 1000}s chưa trả lời`);
             err.code = 'GEMINI_TIMEOUT';
             reject(err);
+            controller.abort();
         }, ms);
     });
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
@@ -51,7 +52,7 @@ const withTimeout = (promise, ms) => {
  * @param {string|Array} content - prompt hoặc mảng parts (text + inlineData)
  * @param {object} generationConfig
  */
-const generateWithFallback = async (content, generationConfig = {}) => {
+const generateWithFallback = async (content, generationConfig = {}, deadline = Infinity) => {
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
     const chain = getModelChain();
     let lastError;
@@ -64,7 +65,13 @@ const generateWithFallback = async (content, generationConfig = {}) => {
         for (let attempt = 1; attempt <= attempts; attempt++) {
             const started = Date.now();
             try {
-                const result = await withTimeout(model.generateContent(content), CALL_TIMEOUT_MS);
+                const remaining = deadline - started;
+                if (remaining <= 0) {
+                    throw Object.assign(new Error('Slot AI timeout'), { code: 'GEMINI_TIMEOUT' });
+                }
+                const timeout = Math.min(remaining, Number.isFinite(deadline) ? 6000 : CALL_TIMEOUT_MS);
+                const controller = new AbortController();
+                const result = await withTimeout(model.generateContent(content, { signal: controller.signal }), timeout, controller);
                 if (modelName !== lastGoodModel) {
                     console.log(`✅ [Gemini] Dùng ${modelName} (${Date.now() - started}ms)`);
                 }
@@ -72,6 +79,7 @@ const generateWithFallback = async (content, generationConfig = {}) => {
                 cooldownUntil.delete(modelName);
                 return { result, modelName };
             } catch (error) {
+                if (Date.now() >= deadline) throw Object.assign(new Error('Slot AI timeout'), { code: 'GEMINI_TIMEOUT' });
                 lastError = error;
                 if (!isRetryable(error)) throw error;
                 const status = getStatus(error);
@@ -79,7 +87,7 @@ const generateWithFallback = async (content, generationConfig = {}) => {
                 cooldownUntil.set(modelName, Date.now() + COOLDOWN_MS);
                 if (lastGoodModel === modelName) lastGoodModel = null;
                 console.warn(`⚠️ [Gemini] ${modelName} ${reason} (${status}) — tạm bỏ qua ${COOLDOWN_MS / 60000} phút`);
-                if (attempt < attempts) await sleep(RETRY_DELAY_MS);
+                if (attempt < attempts) await sleep(Math.min(RETRY_DELAY_MS, deadline - Date.now()));
             }
         }
     }
