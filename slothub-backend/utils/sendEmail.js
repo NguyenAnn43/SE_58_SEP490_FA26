@@ -25,6 +25,10 @@ const getTransporter = () => {
       pool: true,    // Giữ kết nối SMTP để gửi nhanh
       maxConnections: 5,
       family: 4,     // Ép buộc chỉ dùng IPv4
+      // Báo lỗi nhanh (mặc định nodemailer chờ tới 2–10 phút) — Render Free chặn SMTP nên sẽ luôn lỗi ở đây
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 20000,
       auth: {
         user: process.env.EMAIL_USER,
         pass: process.env.EMAIL_PASS,
