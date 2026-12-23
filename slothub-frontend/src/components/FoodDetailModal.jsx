@@ -1,3 +1,4 @@
+import StockBadge from './StockBadge';
 import React, { useState, useEffect, useContext, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api, { getShared } from '../api/axios';
@@ -39,11 +40,17 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
     setReviewsFailed(false);
     setItem(preview);
     setLoading(!preview);
-    if (preview && Array.isArray(preview.reviews)) return;
     getShared(`/menuitems/${itemId}`)
       .then(({ data }) => {
         // Keep vendor availability for the selected slot, not the current time.
-        if (active) setItem(preview ? { ...preview, reviews: data.reviews } : data);
+        if (!active) return;
+        setItem(preview ? {
+          ...preview,
+          reviews: data.reviews ?? preview.reviews,
+          countInStock: data.countInStock ?? preview.countInStock,
+          isAvailable: data.isAvailable ?? preview.isAvailable,
+        } : data);
+        if (data.countInStock > 0) setQuantity(q => Math.min(q, data.countInStock));
       })
       .catch(() => { if (active && preview) setReviewsFailed(true); })
       .finally(() => { if (active) setLoading(false); });
@@ -179,6 +186,8 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
                 )}
               </div>
 
+              <StockBadge count={item.countInStock} />
+
               {isVendorClosed && item.vendor?.openTime && (
                 <p className="text-xs text-red-600 font-bold flex items-center gap-1 bg-red-50 px-3 py-2 rounded-xl">
                   <Clock size={14} /> Giờ quầy: {item.vendor.openTime} – {item.vendor.closeTime}
@@ -256,7 +265,7 @@ const FoodDetailModal = ({ itemId, initialItem, onClose, onAddedToCart, onItemUp
                 <button
                   type="button"
                   onClick={() => setQuantity((q) => q + 1)}
-                  disabled={isOutOfStock}
+                  disabled={isOutOfStock || quantity >= item.countInStock}
                   className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-orange-50 disabled:opacity-40"
                 >
                   <Plus size={16} />
