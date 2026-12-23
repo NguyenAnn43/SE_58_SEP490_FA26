@@ -76,7 +76,7 @@ const computePickupCodeExpiresAt = (order, issuedAt = new Date()) => {
 
 /** Đã qua khung giờ nhận mà đơn còn chờ lấy (Đang làm / Sẵn sàng) */
 const isPickupOverdue = (order, now = new Date()) =>
-    ['Processing', 'Ready'].includes(order?.status)
+    (['Processing', 'Ready'].includes(order?.status) || (order?.status === 'Pending' && order.paymentStatus === 'Paid'))
     && !!order.pickupSlotEndAt && new Date(now).getTime() > new Date(order.pickupSlotEndAt).getTime();
 
 module.exports = {

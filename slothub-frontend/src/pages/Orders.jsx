@@ -304,7 +304,9 @@ const Orders = () => {
                       <AlertTriangle size={16} className="shrink-0 mt-0.5" />
                       {order.status === 'Ready'
                         ? <span>Quá giờ nhận ({order.pickupSlot}). Hãy đến quầy trước 23:59 hôm nay — sau đó đơn tự huỷ và <u>không được hoàn tiền</u> vì món đã làm xong.</span>
-                        : <span>Quầy đang trễ khung giờ {order.pickupSlot}. Nếu hết ngày quầy vẫn chưa làm xong, bạn được hoàn 100% vào ví kèm 1 voucher xin lỗi.</span>}
+                        : order.status === 'Pending'
+                          ? <span>Quầy chưa xác nhận đơn dù đã qua khung giờ {order.pickupSlot}. Nếu hết ngày quầy vẫn chưa duyệt, đơn tự huỷ và bạn được hoàn 100% vào ví.</span>
+                          : <span>Quầy đang trễ khung giờ {order.pickupSlot}. Nếu hết ngày quầy vẫn chưa làm xong, bạn được hoàn 100% vào ví kèm 1 voucher xin lỗi.</span>}
                     </div>
                   )}
                   {/* ĐƠN HỆ THỐNG TỰ HUỶ KHI HẾT NGÀY */}
