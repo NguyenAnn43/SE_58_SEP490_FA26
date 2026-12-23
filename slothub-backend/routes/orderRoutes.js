@@ -19,19 +19,7 @@ const {
     getOrderRefundStatus,
 } = require('../controllers/orderApprovalController');
 
-const { decidePickup, pickupStatus } = require('../controllers/pickupConfirmation');
-// The secret stays in the URL fragment until the student explicitly submits.
-router.get('/pickup/confirm', (req, res) => {
-    res.set({
-        'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
-        'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
-    });
-    res.sendFile(require('path').resolve(__dirname, '../utils/pickup-confirm.html'));
-});
-router.post('/pickup/confirm', decidePickup);
-
 router.use(protect);
-router.get('/vendor/:id/pickup/:requestId', pickupStatus);
 
 // [POST] Sinh viên đặt món
 router.post('/', createOrder);

@@ -467,7 +467,7 @@ const Orders = () => {
             </p>
 
             <p className="text-sm text-center text-orange-800 bg-orange-50 p-3 rounded-xl mb-3">
-              Sau khi quầy quét mã, hãy mở email mới từ SlotHub và xác nhận trong 2 phút. Chỉ xác nhận khi bạn đang ở quầy.
+              Đưa mã cho quầy quét. Khi quầy xác nhận giao món, SlotHub sẽ gửi email báo bạn đã nhận món thành công.
             </p>
             <div className="bg-white p-4 rounded-3xl shadow-inner border-2 border-dashed border-orange-200 mb-6">
               <QRCodeSVG 

@@ -3,7 +3,7 @@ import { Html5Qrcode } from 'html5-qrcode';
 import api from '../../../api/axios';
 import {
   QrCode, Camera, CameraOff, Loader2, CheckCircle2, XCircle,
-  User, Package, Hash
+  User, Package, Hash, Phone, Clock, HandPlatter
 } from 'lucide-react';
 import { usePortalTheme } from '../../../context/PortalThemeContext';
 
@@ -29,53 +29,12 @@ const VendorQrPickup = ({ onOrdersRefresh }) => {
   const scannerRef = useRef(null);
   const processingRef = useRef(false);
 
-  const [pending, setPending] = useState(null);
-  const [connectionLost, setConnectionLost] = useState(false);
-  const refreshRef = useRef(onOrdersRefresh);
-  refreshRef.current = onOrdersRefresh;
-
-  useEffect(() => {
-    if (!pending) return;
-    let active = true;
-    let timer;
-    const check = async () => {
-      try {
-        const { data } = await api.get(
-          `/orders/vendor/${pending.orderId}/pickup/${pending.requestId}`, { timeout: 6000 }
-        );
-        if (!active) return;
-        setConnectionLost(false);
-        if (data.state === 'confirmed' && data.order) {
-          setPending(null);
-          setLastResult(data);
-          setOtpInput('');
-          refreshRef.current?.();
-          return;
-        }
-        if (data.state !== 'pending') {
-          setPending(null);
-          setLastError(data.state === 'denied'
-            ? 'Sinh viên đã từ chối. Không giao món.'
-            : 'Yêu cầu đã hết hạn. Chưa giao món. Vui lòng quét lại.');
-          return;
-        }
-      } catch (error) {
-        if (!active) return;
-        if ([401, 403, 404].includes(error.response?.status) || Date.now() > Date.parse(pending.expiresAt) + 15000) {
-          setPending(null);
-          setLastError('Không kiểm tra được xác nhận. Chưa giao món. Vui lòng kiểm tra lại đơn.');
-          return;
-        }
-        setConnectionLost(true);
-      }
-      timer = setTimeout(check, 2500);
-    };
-    check();
-    return () => { active = false; clearTimeout(timer); };
-  }, [pending]);
+  // Popup xác nhận giao món: { payload, order } sau khi quét / nhập mã hợp lệ
+  const [confirming, setConfirming] = useState(null);
+  const [handingOver, setHandingOver] = useState(false);
 
   const verifyPickup = useCallback(async (payload) => {
-    if (processingRef.current || pending) return;
+    if (processingRef.current || confirming) return;
     setCameraOn(false);
     processingRef.current = true;
     setVerifying(true);
@@ -84,9 +43,8 @@ const VendorQrPickup = ({ onOrdersRefresh }) => {
 
     try {
       const res = await api.post('/orders/vendor/verify-pickup', payload);
-      if (res.data.pending) {
-        setConnectionLost(false);
-        setPending(res.data);
+      if (res.data.needConfirm) {
+        setConfirming({ payload, order: res.data.order });
         return;
       }
       setLastResult(res.data);
@@ -99,7 +57,23 @@ const VendorQrPickup = ({ onOrdersRefresh }) => {
         processingRef.current = false;
       }, 2000);
     }
-  }, [onOrdersRefresh, pending]);
+  }, [onOrdersRefresh, confirming]);
+
+  const confirmHandover = async () => {
+    if (!confirming || handingOver) return;
+    setHandingOver(true);
+    try {
+      const res = await api.post('/orders/vendor/verify-pickup', { ...confirming.payload, confirm: true });
+      setLastResult(res.data);
+      setOtpInput('');
+      onOrdersRefresh?.();
+    } catch (err) {
+      setLastError(err.response?.data?.message || 'Chưa giao được món. Vui lòng quét lại.');
+    } finally {
+      setHandingOver(false);
+      setConfirming(null);
+    }
+  };
 
   const handleScan = useCallback((decodedText) => {
     if (!decodedText || processingRef.current) return;
@@ -206,7 +180,7 @@ const VendorQrPickup = ({ onOrdersRefresh }) => {
             <button
               type="button"
               onClick={startCamera}
-              disabled={!!pending || verifying}
+              disabled={!!confirming || verifying}
               className="flex items-center gap-2 text-xs font-bold bg-[#F27124] px-4 py-2 rounded-xl hover:bg-[#D95F1B] disabled:opacity-50"
             >
               <Camera size={16} /> Bật camera
@@ -230,7 +204,7 @@ const VendorQrPickup = ({ onOrdersRefresh }) => {
           )}
           {verifying && (
             <p className="text-[#F27124] text-sm font-bold mt-4 flex items-center gap-2">
-              <Loader2 className="animate-spin" size={18} /> Đang gửi yêu cầu qua email…
+              <Loader2 className="animate-spin" size={18} /> Đang kiểm tra mã…
             </p>
           )}
         </div>
@@ -248,28 +222,86 @@ const VendorQrPickup = ({ onOrdersRefresh }) => {
             onChange={(e) => setOtpInput(e.target.value)}
             placeholder="VD: 4829 hoặc mã đơn"
             className="flex-1 bg-[var(--portal-input-bg)] border border-[var(--portal-border)] rounded-xl px-4 py-3 font-mono text-[var(--portal-text)] text-sm outline-none focus:border-[#F27124]"
-            disabled={!!pending || verifying}
+            disabled={!!confirming || verifying}
           />
           <button
             type="submit"
-            disabled={!!pending || verifying || !otpInput.trim()}
+            disabled={!!confirming || verifying || !otpInput.trim()}
             className="bg-[#F27124] font-bold px-5 rounded-xl hover:bg-[#D95F1B] disabled:opacity-50 shrink-0"
           >
-            Gửi yêu cầu
+            Kiểm tra
           </button>
         </div>
       </form>
 
-      {pending && (
-        <div role="status" className="rounded-2xl p-5 border border-amber-400/50 bg-amber-400/10 space-y-2">
-          <p className="font-black flex gap-2 items-center"><Loader2 className="animate-spin" size={18} />
-            Đơn #{pending.orderId.slice(-6).toUpperCase()} · Đang chờ xác nhận qua email
-          </p>
-          <p>Chưa giao món. Nhờ sinh viên mở thư mới nhất từ SlotHub và bấm xác nhận trước {new Date(pending.expiresAt).toLocaleTimeString('vi-VN')}.</p>
-          {connectionLost && <p>Đang kết nối lại với máy chủ…</p>}
-          <button type="button" className="text-sm font-bold underline" onClick={() => { setPending(null); setOtpInput(''); }}>
-            Quét đơn khác (liên kết cũ vẫn còn hiệu lực)
-          </button>
+      {confirming && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => !handingOver && setConfirming(null)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pickup-confirm-title"
+            className="bg-[var(--portal-card)] text-[var(--portal-text)] w-full max-w-md rounded-2xl p-6 border border-[var(--portal-border)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="pickup-confirm-title" className="font-black text-lg flex items-center gap-2">
+              <HandPlatter size={22} className="text-[#F27124]" /> Xác nhận giao món
+            </h3>
+            <p className="text-sm portal-muted mt-1">
+              Đơn #{confirming.order._id.slice(-6).toUpperCase()} · {statusLabel[confirming.order.status] || confirming.order.status}
+            </p>
+
+            <div className="mt-4 rounded-xl border border-[var(--portal-border)] p-4 space-y-2">
+              <p className="font-bold flex items-center gap-2">
+                <User size={16} className="text-[#F27124]" /> {confirming.order.user?.name || 'Khách hàng'}
+              </p>
+              {confirming.order.user?.phone && (
+                <p className="text-sm portal-text-secondary flex items-center gap-2">
+                  <Phone size={14} className="portal-muted" /> {confirming.order.user.phone}
+                </p>
+              )}
+              {confirming.order.pickupSlot && (
+                <p className="text-sm portal-text-secondary flex items-center gap-2">
+                  <Clock size={14} className="portal-muted" /> Giờ nhận {confirming.order.pickupSlot}
+                </p>
+              )}
+              <ul className="pt-2 space-y-1 border-t border-[var(--portal-border)]">
+                {confirming.order.items?.map((item, i) => (
+                  <li key={i} className="text-sm flex justify-between gap-2">
+                    <span className="flex items-center gap-1 truncate">
+                      <Package size={14} className="text-[#F27124] shrink-0" />
+                      {item.quantity}x {item.menuItem?.name || 'Món'}
+                    </span>
+                    <span className="portal-muted shrink-0">{(item.price * item.quantity).toLocaleString()}đ</span>
+                  </li>
+                ))}
+              </ul>
+              {confirming.order.note && <p className="text-xs portal-muted">Ghi chú: {confirming.order.note}</p>}
+              <p className="text-[#F27124] font-black">Tổng: {confirming.order.totalPrice?.toLocaleString()}đ</p>
+            </div>
+
+            <p className="text-xs portal-muted mt-3">
+              Đối chiếu tên sinh viên và món trước khi giao. Sau khi xác nhận, SlotHub gửi email báo sinh viên đã nhận món thành công.
+            </p>
+            <div className="flex gap-2 mt-5">
+              <button
+                type="button"
+                onClick={() => setConfirming(null)}
+                disabled={handingOver}
+                className="flex-1 py-3 rounded-xl font-bold border border-[var(--portal-border)] hover:bg-[var(--portal-table-head)] disabled:opacity-50"
+              >
+                Huỷ
+              </button>
+              <button
+                type="button"
+                onClick={confirmHandover}
+                disabled={handingOver}
+                className="flex-[2] py-3 rounded-xl font-black text-white bg-green-600 hover:bg-green-700 disabled:opacity-60 flex items-center justify-center gap-2"
+              >
+                {handingOver ? <Loader2 className="animate-spin" size={18} /> : <CheckCircle2 size={18} />}
+                Xác nhận giao món
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

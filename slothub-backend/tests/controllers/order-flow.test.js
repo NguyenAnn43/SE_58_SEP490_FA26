@@ -199,27 +199,34 @@ describe('Cập nhật trạng thái & nhận món (UC-22 / UC-41)', () => {
     const res = await call(orders.updateOrderStatus, { user: ctx.owner, params: { id: String(order._id) }, body: { status: 'Pending' } });
     expect(res.statusCode).toBe(400);
   });
-  test('PICK-02 Nhập đúng OTP → hoàn thành đơn, không trừ kho lần hai & cộng số đã bán', async () => {
+  test('PICK-02 Nhập đúng OTP → popup → quầy xác nhận giao → hoàn thành đơn, không trừ kho lần hai & cộng số đã bán', async () => {
     const ctx = await setup();
     const order = await approvedOrder(ctx);
     const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { otpCode: order.otpCode } });
-    expect(res.statusCode).toBe(202);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.needConfirm).toBe(true);
+    expect(res.body.order.user.name).toBe(ctx.sv.name);
     expect((await Order.findById(order._id)).status).toBe('Processing');
-    const attempts = await Promise.all([emailDecision(order), emailDecision(order)]);
-    expect(attempts.map(r => r.statusCode).sort()).toEqual([200, 409]);
+    const attempts = await Promise.all([confirmPickup(ctx, { otpCode: order.otpCode }), confirmPickup(ctx, { otpCode: order.otpCode })]);
+    expect(attempts.map(r => r.statusCode)).toEqual([200, 200]);
+    expect(attempts.filter(r => r.body.alreadyCompleted === false)).toHaveLength(1);
     expect((await Order.findById(order._id)).status).toBe('Completed');
-    const result = await call(pickupStatus, { user: ctx.owner, params: { id: String(order._id), requestId: res.body.requestId } });
-    expect(result.body.state).toBe('confirmed');
-    expect(result.body.order.pickupRequest).toBeUndefined();
     const dish = await MenuItem.findById(ctx.dish._id);
     expect([dish.countInStock, dish.totalSold]).toEqual([19, 1]);
+    expect(await doneMails(order)).toHaveLength(1);
   });
-  test('PICK-08 Quét mã QR (mã đơn) → hoàn thành đơn', async () => {
+  test('PICK-08 Quét mã QR (mã đơn) → quầy xác nhận → hoàn thành đơn + email cho sinh viên', async () => {
     const ctx = await setup();
     const order = await approvedOrder(ctx);
     const res = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: `SLOTHUB:${order._id}` } });
-    expect(res.statusCode).toBe(202);
-    expect((await emailDecision(order)).statusCode).toBe(200);
+    expect([res.statusCode, res.body.needConfirm, res.body.method]).toEqual([200, true, 'QR']);
+    const done = await confirmPickup(ctx, { qrData: `SLOTHUB:${order._id}` });
+    expect([done.statusCode, done.body.order.status]).toEqual([200, 'Completed']);
+    const [mail] = await doneMails(order);
+    expect(mail.email).toBe(ctx.sv.email);
+    expect(mail.subject).toContain('Đã giao món thành công');
+    expect(mail.html).toContain(ctx.vendor.name);
+    expect(mail.html).toContain(ctx.dish.name);
   });
   test('PICK-03 Nhập sai OTP → không nhận được món', async () => {
     const ctx = await setup();
@@ -232,8 +239,7 @@ describe('Cập nhật trạng thái & nhận món (UC-22 / UC-41)', () => {
   test('PICK-04 Quét lại mã đã dùng → không hoàn thành lần 2, không trừ kho lần 2', async () => {
     const ctx = await setup();
     const order = await approvedOrder(ctx);
-    await call(orders.verifyVendorPickup, { user: ctx.owner, body: { otpCode: order.otpCode } });
-    await emailDecision(order);
+    await confirmPickup(ctx, { otpCode: order.otpCode });
     const again = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: String(order._id) } });
     expect(again.body.alreadyCompleted).toBe(true);
     expect((await MenuItem.findById(ctx.dish._id)).countInStock).toBe(19);
@@ -285,8 +291,7 @@ describe('Sinh viên huỷ đơn theo chính sách hoàn tiền', () => {
   test('ORDER-16 Đơn đã hoàn thành → không huỷ được', async () => {
     const ctx = await setup();
     const order = await approvedOrder(ctx);
-    await call(orders.verifyVendorPickup, { user: ctx.owner, body: { otpCode: order.otpCode } });
-    await emailDecision(order);
+    await confirmPickup(ctx, { otpCode: order.otpCode });
     const res = await call(orders.cancelMyOrder, { user: ctx.sv, params: { id: String(order._id) } });
     expect(res.statusCode).toBe(400);
   });
@@ -358,66 +363,56 @@ describe('Stock reservations', () => {
   });
 });
 
-const { decidePickup, pickupStatus } = require('../../controllers/pickupConfirmation');
 const sendEmail = require('../../utils/sendEmail');
 
-const emailDecision = (order, decision = 'confirm') => {
-  const mail = sendEmail.mock.calls.map(([m]) => m).reverse().find(m => m.message?.includes('/pickup/confirm#' + order._id));
-  const token = mail.message.split('.').pop();
-  return call(decidePickup, { body: { orderId: String(order._id), token, decision } });
+const confirmPickup = (ctx, body) => call(orders.verifyVendorPickup, { user: ctx.owner, body: { ...body, confirm: true } });
+/** Email "đã giao món" gửi nền sau khi trả kết quả cho quầy → chờ tối đa ~1s */
+const doneMails = async (order, wait = true) => {
+  const find = () => sendEmail.mock.calls.map(([m]) => m)
+    .filter(m => m.subject?.includes('Đã giao món thành công') && m.subject.includes(String(order._id).slice(-6).toUpperCase()));
+  for (let i = 0; wait && i < 50 && !find().length; i += 1) await new Promise(r => setTimeout(r, 20));
+  return find();
 };
 
-test('Email is mandatory even for manual completion; denying leaves stock reserved', async () => {
+test('PICK-10 Quét mã chỉ mở popup: chưa giao món, chưa gửi email; giao thủ công không qua quét bị chặn', async () => {
   const ctx = await setup();
   const order = await approvedOrder(ctx);
   const id = String(order._id);
   const manual = await call(orders.updateOrderStatus, { user: ctx.owner, params: { id }, body: { status: 'Completed' } });
   expect(manual.statusCode).toBe(409);
-  const scan = () => call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: id } });
-  const [first, second] = await Promise.all([scan(), scan()]);
-  expect(first.statusCode).toBe(202);
-  expect(second.body.requestId).toBe(first.body.requestId);
-  expect(sendEmail.mock.calls.filter(([m]) => m.message?.includes('/pickup/confirm#' + id))).toHaveLength(1);
-  const params = { id, requestId: first.body.requestId };
-  expect((await call(pickupStatus, { user: ctx.owner, params })).body.state).toBe('pending');
-  expect((await call(pickupStatus, { user: ctx.sv, params })).statusCode).toBe(403);
-  expect((await emailDecision(order, 'deny')).statusCode).toBe(200);
-  expect((await emailDecision(order)).statusCode).toBe(409);
-  expect((await call(pickupStatus, { user: ctx.owner, params })).body.state).toBe('denied');
+  const preview = await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: id } });
+  expect(preview.body.needConfirm).toBe(true);
   expect((await Order.findById(id)).status).toBe('Processing');
   expect((await MenuItem.findById(ctx.dish._id)).totalSold).toBe(0);
+  expect(await doneMails(order, false)).toHaveLength(0);
+  const otherOwner = (await makeVendor()).owner;
+  expect((await call(orders.verifyVendorPickup, { user: otherOwner, body: { qrData: id, confirm: true } })).statusCode).toBe(403);
+  expect((await Order.findById(id)).status).toBe('Processing');
 });
 
-test('Expired email and incorrect tokens never complete pickup', async () => {
+test('PICK-11 Đơn bị huỷ trong lúc popup đang mở → bấm xác nhận không giao được', async () => {
   const ctx = await setup();
   const order = await approvedOrder(ctx);
   const id = String(order._id);
   await call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: id } });
-  expect((await call(decidePickup, { body: { token: '0'.repeat(64), orderId: id, decision: 'confirm' } })).statusCode).toBe(409);
-  await Order.updateOne({ _id: id }, { $set: { 'pickupRequest.expiresAt': new Date(0) } });
-  expect((await emailDecision(order)).statusCode).toBe(409);
-  expect((await Order.findById(id)).status).toBe('Processing');
+  await Order.updateOne({ _id: id }, { status: 'Cancelled' });
+  const res = await confirmPickup(ctx, { qrData: id });
+  expect(res.statusCode).toBe(400);
+  expect((await Order.findById(id)).status).toBe('Cancelled');
+  expect(await doneMails(order, false)).toHaveLength(0);
 });
 
-test('Mail failure keeps the order open, permits retry, and does not expose the token', async () => {
+test('PICK-12 Gửi email lỗi vẫn giao món thành công (email không chặn quầy)', async () => {
   const ctx = await setup();
   const order = await approvedOrder(ctx);
   const id = String(order._id);
-  const scan = () => call(orders.verifyVendorPickup, { user: ctx.owner, body: { qrData: id } });
-  sendEmail.mockImplementationOnce(options => {
-    if (options.message.includes('/pickup/confirm#')) throw new Error('offline');
-  });
-  const failed = await scan();
-  expect(failed.statusCode).toBe(502);
-  expect((await Order.findById(id)).status).toBe('Processing');
-  const retry = await scan();
-  expect(retry.statusCode).toBe(202);
-  const mail = sendEmail.mock.calls.map(([m]) => m).reverse().find(m => m.message?.includes('/pickup/confirm#' + id));
-  expect(mail.email).toBe(ctx.sv.email);
-  expect(JSON.stringify(retry.body)).not.toContain(mail.message.split('.').pop());
-  expect((await Order.findById(id)).pickupRequest).toBeUndefined();
-  await Order.updateOne({ _id: id }, { status: 'Cancelled' });
-  expect((await emailDecision(order)).statusCode).toBe(409);
+  sendEmail.mockImplementationOnce(async () => { throw new Error('offline'); });
+  const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const res = await confirmPickup(ctx, { qrData: id });
+  expect([res.statusCode, res.body.alreadyCompleted]).toEqual([200, false]);
+  expect((await Order.findById(id)).status).toBe('Completed');
+  await new Promise(r => setTimeout(r, 100));
+  spy.mockRestore();
 });
 
 test.each(['wallet', 'payos'])('Checkout concurrent retry %s', async paymentMethod => {

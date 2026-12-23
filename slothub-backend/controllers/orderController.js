@@ -1,4 +1,4 @@
-const { requestPickup } = require('./pickupConfirmation');
+const { previewPickup, completePickup } = require('./pickupConfirmation');
 const Order = require('../models/Order');
 const { reserveGroups, finishStock, InsufficientStock } = require('../utils/orderStock');
 const { flushStockAlerts } = require('../utils/menuStock');
@@ -570,11 +570,11 @@ const updateOrderStatus = async (req, res) => {
         }
 
         if (status === 'Completed') {
-            return res.status(409).json({ message: 'Hãy quét QR hoặc nhập OTP và chờ sinh viên xác nhận qua email.' });
+            return res.status(409).json({ message: 'Hãy quét QR hoặc nhập OTP của sinh viên rồi bấm "Xác nhận giao món".' });
         }
 
         const prev = order.status;
-        const updated = await Order.updateOne({ _id: order._id, status: prev, 'pickupRequest.state': { $ne: 'confirmed' } },
+        const updated = await Order.updateOne({ _id: order._id, status: prev },
             { $set: { status } }, { runValidators: true });
         if (!updated.matchedCount) return res.status(409).json({ message: 'Đơn vừa thay đổi. Vui lòng tải lại.' });
         order.status = status;
@@ -681,7 +681,10 @@ const verifyVendorPickup = async (req, res) => {
             return res.status(400).json({ message: pickupCodeExpiredMessage(), expired: true });
         }
 
-        return await requestPickup(req, res, order, vendor, parsedId ? 'QR' : 'OTP');
+        const method = parsedId ? 'QR' : 'OTP';
+        // Quét lần đầu → popup cho quầy kiểm tra; quầy bấm xác nhận (confirm: true) mới hoàn thành đơn
+        if (req.body.confirm !== true) return await previewPickup(res, order, method);
+        return await completePickup(req, res, order, vendor, method);
     } catch (error) {
         res.status(500).json({ message: 'Lỗi xác nhận nhận món', error: error.message });
     }
