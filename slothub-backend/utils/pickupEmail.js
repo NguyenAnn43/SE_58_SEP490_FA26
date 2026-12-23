@@ -91,8 +91,8 @@ const buildOrderBlock = (order, vendorName) => {
 };
 
 /**
- * Gửi mã QR + OTP nhận món. Gọi khi CHỦ QUẦY XÁC NHẬN đơn (approved = true) —
- * sinh viên chỉ nhận mã khi quầy đã nhận làm, tránh có mã cho đơn có thể bị từ chối.
+ * Gửi mã QR + OTP nhận món. Gọi khi QUẦY BẤM "SẴN SÀNG GIAO" (orderController.emailReadyPickupCode) —
+ * sinh viên chỉ nhận mã khi món đã làm xong, tránh nhận món khi quầy chưa chuẩn bị xong.
  */
 const sendPickupEmail = async ({ user, orders, vendorNames = {}, approved = false, subject: subjectOverride, headline, intro }) => {
   if (!user?.email || !orders?.length) return;

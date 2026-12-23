@@ -26,7 +26,7 @@ async function previewPickup(res, order, method) {
 async function completePickup(req, res, order, vendor, method) {
     // Chiếm đơn nguyên tử: 2 lần bấm / job hết ngày chạy cùng lúc thì chỉ 1 bên thắng
     const before = await Order.findOneAndUpdate(
-        { _id: order._id, paymentStatus: 'Paid', status: { $in: ['Processing', 'Ready'] } },
+        { _id: order._id, paymentStatus: 'Paid', status: 'Ready' },
         { $set: { status: 'Completed' } },
         { returnDocument: 'before' }
     );

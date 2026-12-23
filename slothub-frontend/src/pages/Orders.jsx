@@ -264,10 +264,11 @@ const Orders = () => {
             {orders.map(order => {
               // Điều kiện hiện nút mã QR: Đơn chưa hoàn thành và chưa hủy
               const pickupExpired = isPickupCodeExpired(order);
-              // Mã nhận món chỉ dùng được khi quầy đã duyệt (Đang làm / Sẵn sàng)
-              const isApprovedActive = ['Processing', 'Ready'].includes(order.status);
-              const canShowQR = order.paymentStatus === 'Paid' && isApprovedActive && !pickupExpired;
+              // Mã nhận món chỉ hiện khi quầy đã bấm "Sẵn sàng giao" (món đã làm xong)
+              const isReady = order.status === 'Ready';
+              const canShowQR = order.paymentStatus === 'Paid' && isReady && !pickupExpired;
               const awaitingApproval = order.status === 'Pending' && order.paymentStatus === 'Paid';
+              const preparing = order.status === 'Processing' && order.paymentStatus === 'Paid';
               // Điều kiện hiện nút Đánh giá: Đã hoàn thành (Ăn xong)
               const canReview = order.status === 'Completed';
               const canReport = order.status !== 'Cancelled' && order.status !== 'Pending';
@@ -388,14 +389,19 @@ const Orders = () => {
                         <QrCode size={18} /> Mã nhận món
                       </button>
                     )}
-                    {order.paymentStatus === 'Paid' && isApprovedActive && pickupExpired && (
+                    {order.paymentStatus === 'Paid' && isReady && pickupExpired && (
                       <span className="text-xs font-bold text-red-500 bg-red-50 border border-red-100 px-3 py-2 rounded-xl">
                         Mã nhận món đã hết hạn
                       </span>
                     )}
                     {awaitingApproval && (
                       <span className="text-xs font-bold text-orange-600 bg-orange-50 border border-orange-100 px-3 py-2 rounded-xl">
-                        Mã nhận món hiện sau khi quầy duyệt đơn
+                        Chờ quầy xác nhận đơn
+                      </span>
+                    )}
+                    {preparing && (
+                      <span className="text-xs font-bold text-blue-600 bg-blue-50 border border-blue-100 px-3 py-2 rounded-xl">
+                        Quầy đang làm món — mã nhận món hiện khi đơn sẵn sàng
                       </span>
                     )}
                     
