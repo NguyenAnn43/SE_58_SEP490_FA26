@@ -3,7 +3,7 @@ import axios from 'axios';
 const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 // Bản deploy: đặt REACT_APP_API_URL (VD https://ten-backend.onrender.com/api) trong biến môi trường của Vercel
 const baseURL = process.env.REACT_APP_API_URL
-  || (isLocalhost ? 'http://localhost:5000/api' : 'https://slothub-toivoa.onrender.com/api');
+  || (isLocalhost ? 'http://localhost:5000/api' : 'https://se-58-sep490-fa26.onrender.com/api');
 
 const api = axios.create({
     baseURL,
