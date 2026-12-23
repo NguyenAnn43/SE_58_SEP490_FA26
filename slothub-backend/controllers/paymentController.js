@@ -331,56 +331,44 @@ const createDepositLink = async (req, res) => {
 // [POST] Xử lý Webhook (Nơi PayOS báo tiền nổ)
 
 const payosWebhook = async (req, res) => {
-
+    // verify() của @payos/node v2 là hàm async và trả về đúng phần "data" đã kiểm chữ ký.
+    // Phải await + bắt lỗi ở đây: promise bị từ chối mà không bắt sẽ làm sập cả process Node.
+    let data;
     try {
-
-        const webhookData = payos.webhooks.verify(req.body);
-
-
-
-        if (webhookData.code === "00") {
-
-            const orderCode = webhookData.data.orderCode;
-
-            const order = await Order.findOne({ orderCode }).populate('user').populate('vendor', 'name');
-
-
-
-            if (!order) {
-                // Không phải đơn hàng → có thể là giao dịch NẠP VÍ
-                const topup = await creditPayosDeposit(req, {
-                    orderCode,
-                    paidAmount: webhookData.data.amount,
-                    reference: webhookData.data.reference,
-                });
-                if (topup.reason === 'NOT_FOUND') return res.status(404).json({ message: 'Không tìm thấy đơn hàng' });
-                return res.status(200).json({ success: true, topup: topup.credited ? 'credited' : topup.reason });
-            }
-
-
-
-            const batchOrders = await getBatchOrders(order);
-
-            await finalizePaidOrders(req, batchOrders, webhookData.data.reference);
-
-
-
-            res.status(200).json({ success: true });
-
-        } else {
-
-            res.status(400).json({ success: false, message: 'Giao dịch bị lỗi hoặc hủy' });
-
-        }
-
+        data = await payos.webhooks.verify(req.body);
     } catch (error) {
-
-        console.error("Lỗi xử lý Webhook:", error);
-
-        res.status(500).json({ success: false, error: error.message });
-
+        console.warn('Webhook payOS không hợp lệ:', error.message);
+        return res.status(400).json({ success: false, message: 'Webhook không hợp lệ' });
     }
 
+    try {
+        if (data?.code !== '00') {
+            return res.status(400).json({ success: false, message: 'Giao dịch bị lỗi hoặc hủy' });
+        }
+
+        const orderCode = data.orderCode;
+        const order = await Order.findOne({ orderCode }).populate('user').populate('vendor', 'name');
+
+        if (!order) {
+            // Không phải đơn hàng → có thể là giao dịch NẠP VÍ
+            const topup = await creditPayosDeposit(req, {
+                orderCode,
+                paidAmount: data.amount,
+                reference: data.reference,
+            });
+            // Mã không khớp gì (VD dữ liệu thử khi xác nhận Webhook URL trên trang payOS) → vẫn trả 2xx để payOS không gửi lại
+            if (topup.reason === 'NOT_FOUND') return res.status(200).json({ success: true, message: 'Không tìm thấy đơn hàng' });
+            return res.status(200).json({ success: true, topup: topup.credited ? 'credited' : topup.reason });
+        }
+
+        const batchOrders = await getBatchOrders(order);
+        await finalizePaidOrders(req, batchOrders, data.reference);
+
+        return res.status(200).json({ success: true });
+    } catch (error) {
+        console.error("Lỗi xử lý Webhook:", error);
+        return res.status(500).json({ success: false, error: error.message });
+    }
 };
 
 

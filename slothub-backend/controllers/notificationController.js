@@ -55,6 +55,9 @@ const markAllAsRead = async (req, res) => {
 // 4. [POST] Tạo thông báo mới (Thường dùng cho Admin bắn thông báo toàn trường, hoặc test API)
 const createNotification = async (req, res) => {
     try {
+        if (req.user?.role !== 'admin') {
+            return res.status(403).json({ message: 'Chỉ Admin mới được tạo thông báo.' });
+        }
         const { userId, title, message, type, linkUrl } = req.body;
         
         const newNoti = new Notification({

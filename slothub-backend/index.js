@@ -116,6 +116,11 @@ app.use('/api/image-search', require('./routes/imageSearchRoutes'));
 // ==========================================
 const PORT = process.env.PORT || 5000;
 
+// Lưới an toàn: một promise bị từ chối mà quên bắt không được làm sập cả server (Node 15+ mặc định thoát process)
+process.on('unhandledRejection', (reason) => {
+    console.error('⚠️ Unhandled promise rejection:', reason);
+});
+
 const { expireUnpaidOrders } = require('./controllers/paymentController');
 server.listen(PORT, () => {
     const sweep = async () => {

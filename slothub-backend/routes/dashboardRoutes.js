@@ -4,6 +4,6 @@ const { getAdminStats } = require('../controllers/dashboardController');
 const { protect, authorize } = require('../middlewares/authMiddleware');
 
 // Chốt chặn: Bắt buộc đăng nhập VÀ phải là 'Admin'
-router.get('/', protect, authorize('Admin'), getAdminStats);
+router.get('/', protect, authorize('admin'), getAdminStats);
 
 module.exports = router;

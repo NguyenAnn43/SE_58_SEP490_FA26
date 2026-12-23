@@ -42,7 +42,9 @@ const VendorPageContent = () => {
   const toastTimer = useRef(null);
 
   useEffect(() => {
-    if (user && user.role !== 'vendor' && user.role !== 'vendor_owner') {
+    if (!user) {
+      navigate('/login');
+    } else if (user.role !== 'vendor' && user.role !== 'vendor_owner') {
       navigate('/');
     }
   }, [user, navigate]);
