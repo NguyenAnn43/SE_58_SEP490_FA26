@@ -444,7 +444,7 @@ const VendorPageContent = () => {
             {activeTab === 'pickup' && <VendorQrPickup onOrdersRefresh={() => setOrdersRefreshKey((k) => k + 1)} />}
             {activeTab === 'menu' && <VendorMenu />}
             {activeTab === 'stats' && <VendorDemandStats />}
-            {activeTab === 'mealplans' && <VendorMealPlans />}
+            {activeTab === 'mealplans' && <VendorMealPlans onGoPickup={() => setActiveTab('pickup')} />}
             {activeTab === 'forum' && <VendorForum />}
             {activeTab === 'wallet' && <VendorWallet refreshKey={walletRefreshKey} />}
             {activeTab === 'settings' && <VendorSettings />}

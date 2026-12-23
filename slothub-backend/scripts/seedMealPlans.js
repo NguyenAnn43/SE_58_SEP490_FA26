@@ -21,8 +21,8 @@ const resolveUri = () => {
 };
 
 const DESC = {
-  week: (n) => `Ăn ${n} 5 bữa trong tuần, trả trước một lần, rẻ hơn mua lẻ 5%.`,
-  month: (n) => `Trọn tháng 20 bữa ${n}, tiết kiệm 12% so với mua lẻ, dời lịch linh hoạt.`,
+  week: (n) => `Ăn ${n} 5 bữa trong tuần, trả trước một lần, rẻ hơn mua lẻ 10%.`,
+  month: (n) => `Trọn tháng 20 bữa ${n}, tiết kiệm 10% so với mua lẻ, dời lịch linh hoạt.`,
 };
 // món 1: tuần, món 2: tháng, món 3: cả tuần + tháng, món 4: tuần
 const TYPES = [['week'], ['month'], ['week', 'month'], ['week']];
