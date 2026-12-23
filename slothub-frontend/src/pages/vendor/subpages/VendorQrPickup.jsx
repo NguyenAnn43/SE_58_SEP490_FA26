@@ -298,7 +298,7 @@ const VendorQrPickup = ({ onOrdersRefresh }) => {
                 className="flex-[2] py-3 rounded-xl font-black text-white bg-green-600 hover:bg-green-700 disabled:opacity-60 flex items-center justify-center gap-2"
               >
                 {handingOver ? <Loader2 className="animate-spin" size={18} /> : <CheckCircle2 size={18} />}
-                Xác nhận giao món
+                {handingOver ? 'Đang giao & gửi email…' : 'Xác nhận giao món'}
               </button>
             </div>
           </div>
@@ -326,6 +326,11 @@ const VendorQrPickup = ({ onOrdersRefresh }) => {
             <p className={`font-black ${lastResult.alreadyCompleted ? 'text-amber-400' : 'text-green-400'}`}>
               {lastResult.message}
             </p>
+            {lastResult.emailSent === false && (
+              <p role="alert" className="mt-2 text-xs font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+                Email xác nhận chưa gửi được tới sinh viên — hệ thống đã ghi lại lỗi để quản trị viên kiểm tra. Món vẫn được tính là đã giao.
+              </p>
+            )}
             <p className="font-bold mt-2 flex items-center gap-2">
               <User size={16} className="portal-muted" />
               {lastResult.order.user?.name || 'Khách hàng'}

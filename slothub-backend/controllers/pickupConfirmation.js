@@ -3,6 +3,7 @@ const User = require('../models/User');
 const { finishStock } = require('../utils/orderStock');
 const { sendPickupCompletedEmail } = require('../utils/pickupEmail');
 const { logOrderStatus, logPickupVerification, logAudit, notifyStudent } = require('../utils/persistence');
+const { deliverEmail, maskEmail } = require('../utils/emailDelivery');
 
 const shortId = id => '#' + String(id).slice(-6).toUpperCase();
 const METHOD_LABEL = { QR: 'quét mã QR', OTP: 'mã OTP' };
@@ -65,14 +66,22 @@ async function completePickup(req, res, order, vendor, method) {
     });
 
     const done = await populatedOrder(order._id);
-    // Email gửi nền — lỗi mail không được làm quầy phải chờ hay làm hỏng việc giao món
-    User.findById(before.user).select('name email')
-        .then(student => sendPickupCompletedEmail({ user: student, order: done, vendorName: vendor.name, method, completedAt: now }))
-        .catch(err => console.error('[PickupCompletedEmail]', String(order._id), err.message));
+    // Gửi email "Đã giao món thành công" ngay khi quầy xác nhận — chờ gửi xong để quầy biết kết quả.
+    // Đơn đã hoàn thành ở trên: lỗi mail chỉ báo cho quầy + ghi AuditLog, không làm hỏng việc giao món.
+    const student = await User.findById(before.user).select('name email');
+    const mail = student?.email
+        ? await deliverEmail(
+            () => sendPickupCompletedEmail({ user: student, order: done, vendorName: vendor.name, method, completedAt: now }),
+            { kind: 'PICKUP_COMPLETED', to: student.email, orderId: order._id, actor: req.user.id, actorRole: req.user.role })
+        : { ok: false, error: 'Tài khoản sinh viên chưa có email' };
 
     return res.status(200).json({
         success: true, alreadyCompleted: false,
-        message: 'Đã giao món thành công. SlotHub đã gửi email xác nhận cho sinh viên.',
+        emailSent: mail.ok,
+        emailTo: student?.email ? maskEmail(student.email) : '',
+        message: mail.ok
+            ? `Đã giao món thành công. Đã gửi email xác nhận tới ${maskEmail(student.email)}.`
+            : 'Đã giao món thành công, nhưng chưa gửi được email xác nhận cho sinh viên.',
         order: done,
     });
 }
