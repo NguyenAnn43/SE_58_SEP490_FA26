@@ -165,6 +165,23 @@ describe('Hết ngày nhận món', () => {
     expect(await wallet(ctx.sv)).toBe(200000);
   });
 
+  test('EXP-08 Dọn đơn cũ (lookback dài, không voucher, không thông báo) vẫn hoàn đúng tiền', async () => {
+    const ctx = await setup();
+    const processing = await approvedOrder(ctx);
+    const ready = await approvedOrder(ctx, { ready: true });
+    const old = new Date(nextDayOf(processing).getTime() + 60 * DAY);
+    expect(await runDayEnd({ now: old })).toEqual({ expired: 0, refunded: 0, unapproved: 0 });
+    const r = await runDayEnd({ now: old, lookbackDays: 36500, voucher: false, notify: false });
+    expect(r).toEqual({ expired: 1, refunded: 1, unapproved: 0 });
+    const p = await Order.findById(processing._id);
+    expect(p.paymentStatus).toBe('Refunded');
+    expect(p.cancelReason).not.toContain('voucher');
+    expect((await Order.findById(ready._id)).status).toBe('Cancelled');
+    expect(await wallet(ctx.sv)).toBe(170000); // hoàn đơn Đang làm, đơn Sẵn sàng không hoàn
+    expect(await VendorVoucher.countDocuments()).toBe(0);
+    expect(await Notification.countDocuments({ type: { $in: ['ORDER_EXPIRED', 'REFUND_SUCCESS'] } })).toBe(0);
+  });
+
   test('EXP-06 Voucher bồi thường: 20% đơn, tối thiểu 5.000đ, tối đa 20.000đ', () => {
     expect(compensationAmount(30000)).toBe(6000);
     expect(compensationAmount(12000)).toBe(5000);
