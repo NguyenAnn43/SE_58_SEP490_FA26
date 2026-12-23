@@ -87,7 +87,7 @@ const issueCompensationVoucher = async (order, now = new Date()) => {
 const expireUncollectedOrder = async (id, now, io, opts = {}) => {
     const reason = 'Không đến nhận món trong ngày — đơn tự huỷ, không hoàn tiền';
     const order = await Order.findOneAndUpdate(
-        { _id: id, status: 'Ready', 'pickupRequest.state': { $ne: 'confirmed' } },
+        { _id: id, status: 'Ready' },
         { $set: {
             status: 'Cancelled', cancelledBy: 'system', cancelledAt: now, cancelReason: reason,
             refundPercent: 0, refundAmount: 0,
@@ -144,8 +144,7 @@ const refundExpiredOrder = async (id, now, io, kind = 'processing', opts = {}) =
     const giveVoucher = K.voucher && opts.voucher !== false;
     const reason = giveVoucher || !K.voucher ? K.reason : K.reason.replace(' + tặng voucher', '');
     const claimed = await Order.findOneAndUpdate(
-        { _id: id, ...K.filter, paymentStatus: 'Paid', refundStatus: { $nin: ['PROCESSING', 'SUCCESS'] },
-            'pickupRequest.state': { $ne: 'confirmed' } },
+        { _id: id, ...K.filter, paymentStatus: 'Paid', refundStatus: { $nin: ['PROCESSING', 'SUCCESS'] } },
         { $set: {
             status: 'Cancelled', cancelledBy: 'system', cancelledAt: now, cancelReason: reason, refundStatus: 'PROCESSING',
         }, $inc: { refundAttempts: 1 } },
