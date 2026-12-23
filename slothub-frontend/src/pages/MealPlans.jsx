@@ -4,6 +4,7 @@ import { ArrowLeft, ChevronRight, Utensils, CalendarDays, Loader2, Package, Stor
 import api from '../api/axios';
 import { AuthContext } from '../context/AuthContext';
 import { appAlert, appConfirm } from '../utils/appAlert';
+import { connectUserSocket } from '../utils/socket';
 
 const vnd = (n) => `${Number(n || 0).toLocaleString('vi-VN')}đ`;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -16,7 +17,10 @@ const fmtDate = (key) => (key ? `${WEEKDAYS[weekdayOf(key)]} ${key.slice(8, 10)}
 const MEAL_STATUS = {
   SCHEDULED: { label: 'Đã xếp ngày', cls: 'bg-blue-50 text-blue-700 border-blue-100' },
   UNSCHEDULED: { label: 'Chưa chọn ngày', cls: 'bg-amber-50 text-amber-700 border-amber-100' },
-  ORDERED: { label: 'Đã tạo đơn', cls: 'bg-green-50 text-green-700 border-green-100' },
+  ORDERED: { label: 'Quầy đang làm', cls: 'bg-green-50 text-green-700 border-green-100' },
+  READY: { label: 'Sẵn sàng · đến lấy', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+  DONE: { label: 'Đã nhận món', cls: 'bg-emerald-600 text-white border-emerald-600' },
+  MISSED: { label: 'Đơn đã huỷ', cls: 'bg-gray-100 text-gray-600 border-gray-200' },
   REFUNDED: { label: 'Đã hoàn 100%', cls: 'bg-gray-100 text-gray-600 border-gray-200' },
   FORFEITED: { label: 'Đã hoàn một phần', cls: 'bg-gray-100 text-gray-600 border-gray-200' },
 };
@@ -212,15 +216,24 @@ const DateModal = ({ sub, meal, mode, onClose, onDone }) => {
 };
 
 /** Màu ô lịch theo trạng thái bữa */
+/** Trạng thái hiển thị của bữa: bữa đã tạo đơn → theo trạng thái đơn (Đang làm / Sẵn sàng / Đã nhận / Đã huỷ) */
+const ORDER_VIEW = { Ready: 'READY', Completed: 'DONE', Cancelled: 'MISSED', Rejected: 'MISSED' };
+const mealView = (m) => (m.status === 'ORDERED' ? ORDER_VIEW[m.orderStatus] || 'ORDERED' : m.status);
+
 const CAL_CELL = {
   SCHEDULED: 'bg-blue-50 border-blue-200 text-blue-800 hover:border-blue-400',
   ORDERED: 'bg-green-50 border-green-200 text-green-800 hover:border-green-400',
+  READY: 'bg-amber-50 border-amber-300 text-amber-800 hover:border-amber-500',
+  DONE: 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700',
+  MISSED: 'bg-gray-100 border-gray-200 text-gray-500 hover:border-gray-400',
   REFUNDED: 'bg-gray-100 border-gray-200 text-gray-500 hover:border-gray-400',
   FORFEITED: 'bg-gray-100 border-gray-200 text-gray-500 hover:border-gray-400',
 };
 const CAL_LEGEND = [
   { key: 'SCHEDULED', dot: 'bg-blue-400' },
-  { key: 'ORDERED', dot: 'bg-green-500' },
+  { key: 'ORDERED', dot: 'bg-green-300' },
+  { key: 'READY', dot: 'bg-amber-400' },
+  { key: 'DONE', dot: 'bg-emerald-600' },
   { key: 'REFUNDED', dot: 'bg-gray-400' },
 ];
 const CAL_WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
@@ -238,15 +251,21 @@ const MealActions = ({ sub, meal, active, onPostpone, onSchedule, navigate }) =>
     {active && meal.status === 'UNSCHEDULED' && (
       <button type="button" onClick={() => onSchedule(sub, meal)} className="text-xs font-bold px-3 py-1.5 rounded-lg bg-[#F27124] text-white">Chọn ngày</button>
     )}
-    {meal.status === 'ORDERED' && (
-      <button type="button" onClick={() => navigate('/orders')} className="text-xs font-bold px-3 py-1.5 rounded-lg bg-green-50 text-green-700 flex items-center gap-1"><CheckCircle2 size={12} /> Mã nhận món</button>
-    )}
+    {meal.status === 'ORDERED' && (() => {
+      const v = mealView(meal);
+      if (v === 'DONE') return <span className="text-xs font-bold text-emerald-700 flex items-center gap-1"><CheckCircle2 size={12} /> Đã nhận món thành công</span>;
+      return (
+        <button type="button" onClick={() => navigate('/orders')} className={`text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 ${v === 'READY' ? 'bg-[#F27124] text-white' : 'bg-green-50 text-green-700'}`}>
+          {v === 'READY' ? <><Package size={12} /> Mã nhận món</> : <><Clock size={12} /> Xem đơn</>}
+        </button>
+      );
+    })()}
   </>
 );
 
 /** Nhãn phụ của một bữa (giá lẻ, tự dời, tiền hoàn) */
 const MealTags = ({ meal }) => {
-  const ms = MEAL_STATUS[meal.status] || MEAL_STATUS.SCHEDULED;
+  const ms = MEAL_STATUS[mealView(meal)] || MEAL_STATUS.SCHEDULED;
   return (
     <div className="flex flex-wrap gap-1">
       <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${ms.cls}`}>{ms.label}</span>
@@ -308,18 +327,25 @@ const MealCalendar = ({ sub, active, onPostpone, onSchedule, navigate }) => {
           const isSel = meal && meal._id === selectedId;
           const showMonth = d.slice(8, 10) === '01' || d === weeks[0][0];
           const base = meal
-            ? `${CAL_CELL[meal.status] || CAL_CELL.SCHEDULED} cursor-pointer`
+            ? `${CAL_CELL[mealView(meal)] || CAL_CELL.SCHEDULED} cursor-pointer`
             : inPlan ? 'bg-white border-gray-100 text-gray-700'
               : inGrace ? 'bg-amber-50/60 border-amber-100 text-gray-500'
                 : 'bg-transparent border-transparent text-gray-300';
           const content = (
             <>
-              <span className={`text-xs sm:text-sm font-black leading-none ${isToday ? 'text-[#F27124]' : ''}`}>
+              <span className={`text-xs sm:text-sm font-black leading-none ${isToday && !(meal && mealView(meal) === 'DONE') ? 'text-[#F27124]' : ''}`}>
                 {Number(d.slice(8, 10))}{showMonth && <span className="text-[9px] font-bold opacity-70">/{d.slice(5, 7)}</span>}
               </span>
               {meal && (
                 <span className="mt-auto flex items-center gap-0.5">
-                  {meal.status === 'ORDERED' ? <CheckCircle2 size={12} /> : meal.status === 'SCHEDULED' ? <CalendarDays size={12} /> : <Ban size={12} />}
+                  {(() => {
+                    const v = mealView(meal);
+                    if (v === 'DONE') return <CheckCircle2 size={12} aria-label="Đã nhận món" />;
+                    if (v === 'READY') return <Package size={12} />;
+                    if (v === 'ORDERED') return <Clock size={12} />;
+                    if (v === 'SCHEDULED') return <CalendarDays size={12} />;
+                    return <Ban size={12} />;
+                  })()}
                   {meal.discountLost && <span className="w-1.5 h-1.5 rounded-full bg-red-500" title="Giá lẻ" />}
                 </span>
               )}
@@ -327,7 +353,7 @@ const MealCalendar = ({ sub, active, onPostpone, onSchedule, navigate }) => {
           );
           const cls = `relative aspect-square sm:aspect-auto sm:h-16 rounded-xl border p-1.5 flex flex-col items-start text-left transition ${base} ${isToday ? 'ring-2 ring-[#F27124]/60' : ''} ${isSel ? 'ring-2 ring-gray-900' : ''}`;
           return meal ? (
-            <button key={d} type="button" title={`${fmtDate(d)} · ${MEAL_STATUS[meal.status]?.label || ''}`}
+            <button key={d} type="button" title={`${fmtDate(d)} · ${MEAL_STATUS[mealView(meal)]?.label || ''}`}
               onClick={() => setSelectedId(isSel ? null : meal._id)} className={cls}>
               {content}
             </button>
@@ -575,6 +601,17 @@ const MealPlans = () => {
       fetchBalance?.();
     }
   }, [role, studentId, load, fetchBalance]);
+
+  // Realtime: quầy bấm "Sẵn sàng giao" / quét mã xác nhận giao / hệ thống tạo đơn bữa → cập nhật lịch ngay, không cần tải lại trang
+  useEffect(() => {
+    if (role !== 'student' || !studentId) return undefined;
+    const s = connectUserSocket(studentId);
+    const onStudentNotification = (noti) => {
+      if (noti?.orderId || noti?.type === 'MEAL_PLAN') load();
+    };
+    s.on('student_notification', onStudentNotification);
+    return () => { s.off('student_notification', onStudentNotification); };
+  }, [role, studentId, load]);
 
   const refresh = () => { load(); fetchBalance?.(); };
 
