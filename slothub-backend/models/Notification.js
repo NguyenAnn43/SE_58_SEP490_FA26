@@ -36,7 +36,9 @@ const notificationSchema = new mongoose.Schema({
             // Gói ăn tuần / tháng
             'MEAL_PLAN',
             // Số lượng món: sắp hết / đã bán hết định mức hôm nay
-            'LOW_STOCK', 'SOLD_OUT'
+            'LOW_STOCK', 'SOLD_OUT',
+            // Hết ngày nhận món: đơn không đến lấy bị huỷ / đơn quầy chưa làm được hoàn tiền + voucher
+            'ORDER_EXPIRED'
         ],
         default: 'SYSTEM'
     },

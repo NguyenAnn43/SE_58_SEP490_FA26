@@ -160,7 +160,7 @@ const en = {
     qrHint: 'Show this QR or OTP to the vendor',
     otp: 'OTP code',
     expiresIn: 'Expires in',
-    expired: 'Code expired (30 minutes after the pickup slot)',
+    expired: 'Code expired (the pickup day is over)',
     pickupSlot: 'Pickup slot',
     vendor: 'Stall',
     total: 'Total',

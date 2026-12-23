@@ -1,6 +1,11 @@
 const PICKUP_CODE_TTL_MS = 2 * 60 * 60 * 1000;
-/** Mã còn hạn tới hết khung giờ nhận + 30 phút (khớp backend) */
-const PICKUP_CODE_AFTER_SLOT_MS = 30 * 60 * 1000;
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** 23:59:59 (giờ VN) của ngày chứa thời điểm `date` — mã nhận món còn hạn tới hết ngày nhận (khớp backend) */
+const vnDayEnd = (date) => {
+  const t = new Date(date).getTime();
+  return new Date(Math.floor((t + VN_OFFSET_MS) / DAY_MS) * DAY_MS - VN_OFFSET_MS + DAY_MS - 1);
+};
 
 export const getPickupCodeExpiresAt = (order) => {
   if (!order) return null;
@@ -8,13 +13,21 @@ export const getPickupCodeExpiresAt = (order) => {
     return new Date(order.pickupCodeExpiresAt);
   }
   if (order.paymentStatus === 'Paid' && order.pickupSlotEndAt) {
-    return new Date(new Date(order.pickupSlotEndAt).getTime() + PICKUP_CODE_AFTER_SLOT_MS);
+    return vnDayEnd(order.pickupSlotEndAt);
   }
   if (order.paymentStatus === 'Paid' && order.createdAt) {
     return new Date(new Date(order.createdAt).getTime() + PICKUP_CODE_TTL_MS);
   }
   return null;
 };
+
+/**
+ * Đơn đã qua khung giờ nhận mà chưa lấy (Đang làm / Sẵn sàng) → gắn cờ "Quá giờ nhận".
+ * Vẫn nhận được tới 23:59 cùng ngày; sang ngày hôm sau hệ thống tự xử lý.
+ */
+export const isPickupOverdue = (order, now = new Date()) =>
+  !!order && ['Processing', 'Ready'].includes(order.status) && !!order.pickupSlotEndAt
+  && now.getTime() > new Date(order.pickupSlotEndAt).getTime();
 
 export const isPickupCodeExpired = (order, now = new Date()) => {
   const expiresAt = getPickupCodeExpiresAt(order);

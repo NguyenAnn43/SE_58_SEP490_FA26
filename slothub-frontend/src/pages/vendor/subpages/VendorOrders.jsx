@@ -2,8 +2,9 @@ import React, { useState, useEffect, useCallback } from 'react';
 import api from '../../../api/axios';
 import { appAlert } from '../../../utils/appAlert';
 import {
-  Loader2, CheckCircle, XCircle, Clock, User, Phone, StickyNote, RotateCcw, ChevronDown, ScanLine, Wallet, QrCode, History,
+  Loader2, CheckCircle, XCircle, Clock, User, Phone, StickyNote, RotateCcw, ChevronDown, ScanLine, Wallet, QrCode, History, AlertTriangle, Gift,
 } from 'lucide-react';
+import { isPickupOverdue } from '../../../utils/pickupCode';
 
 const vnd = (n) => `${Number(n || 0).toLocaleString('vi-VN')}đ`;
 const shortCode = (id) => `#${String(id).slice(-6).toUpperCase()}`;
@@ -302,8 +303,38 @@ const VendorOrders = ({ refreshKey = 0, onGoPickup }) => {
                     Nhận {pickupDayLabel(order)} · {order.pickupSlot}
                   </p>
                 </div>
-                <span className={`px-3 py-1 rounded-full text-xs font-black border ${meta.cls}`}>{meta.label}</span>
+                <div className="flex flex-col items-end gap-1.5">
+                  <span className={`px-3 py-1 rounded-full text-xs font-black border ${meta.cls}`}>
+                    {order.status === 'Cancelled' && order.cancelledBy === 'system' ? 'Hệ thống huỷ' : order.status === 'Cancelled' && order.cancelledBy === 'vendor' ? 'Quầy đã huỷ' : meta.label}
+                  </span>
+                  {isPickupOverdue(order) && (
+                    <span className={`px-3 py-1 rounded-full text-xs font-black border flex items-center gap-1 ${order.status === 'Ready' ? 'bg-red-500 text-white border-red-500' : 'bg-amber-500/10 text-amber-600 border-amber-500/30'}`}>
+                      <AlertTriangle size={12} /> {order.status === 'Ready' ? 'Quá giờ nhận' : 'Trễ khung giờ'}
+                    </span>
+                  )}
+                </div>
               </div>
+
+              {/* QUÁ GIỜ NHẬN */}
+              {isPickupOverdue(order) && (
+                <div className={`rounded-xl border p-3 mb-4 text-xs font-bold ${order.status === 'Ready' ? 'bg-red-500/5 border-red-500/20 text-red-500' : 'bg-amber-500/5 border-amber-500/20 text-amber-600'}`}>
+                  {order.status === 'Ready'
+                    ? 'Khách chưa đến lấy dù đã qua khung giờ nhận. Vẫn giao được tới 23:59 hôm nay — sau đó đơn tự huỷ, không hoàn tiền (quầy giữ doanh thu).'
+                    : 'Đơn đã qua khung giờ nhận mà chưa làm xong. Bấm "Sẵn sàng giao" ngay khi xong — hết ngày vẫn chưa xong, hệ thống sẽ hoàn 100% cho khách (trừ ví quầy) và tặng khách 1 voucher của quầy.'}
+                </div>
+              )}
+
+              {/* HỆ THỐNG HUỶ KHI HẾT NGÀY */}
+              {order.status === 'Cancelled' && order.cancelledBy === 'system' && order.cancelReason && (
+                <div className="rounded-xl bg-[var(--portal-surface)] border border-[var(--portal-border)] p-3 mb-4 text-sm space-y-1">
+                  <p><strong>Lý do:</strong> {order.cancelReason}</p>
+                  {order.cancelledAt && <p className="portal-muted text-xs">Huỷ lúc {new Date(order.cancelledAt).toLocaleString('vi-VN')}</p>}
+                  {order.refundAmount > 0 && <p className="font-bold text-amber-600">Đã hoàn {vnd(order.refundAmount)} cho khách (trừ vào ví quầy)</p>}
+                  {order.compensationVoucherCode && (
+                    <p className="font-bold text-emerald-600 flex items-center gap-1.5"><Gift size={14} /> Đã tặng khách voucher {order.compensationVoucherCode}</p>
+                  )}
+                </div>
+              )}
 
               {/* KHÁCH HÀNG (chỉ thông tin cần cho việc giao món) */}
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm portal-text-secondary mb-3">

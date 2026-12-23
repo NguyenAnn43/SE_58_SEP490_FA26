@@ -157,7 +157,7 @@ const mealPickupBlock = (sub, order) => {
     const orderId = String(order._id);
     const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(orderId)}`;
     const exp = getPickupCodeExpiresAt(order);
-    const expText = exp ? exp.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }) : '30 phút sau khung giờ nhận';
+    const expText = exp ? exp.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }) : 'hết ngày nhận món';
     const meal = sub.meals.find((m) => String(m._id) === String(order.mealPlanMealId));
     const idx = meal ? mealIndexOf(sub, meal._id) : 0;
     const qty = order.items?.[0]?.quantity || 1;

@@ -42,6 +42,8 @@ const orderSchema = new mongoose.Schema({
     cancelReason: { type: String, default: '' },
     refundPercent: { type: Number, default: 0, min: 0, max: 100 },
     refundAmount: { type: Number, default: 0, min: 0 },
+    // Mã voucher bồi thường khi quầy hết ngày chưa làm xong đơn (kèm hoàn 100%)
+    compensationVoucherCode: { type: String, default: '' },
 
     // 🌟 THÊM MỚI ĐỂ CHẠY PAYOS: Lưu mã đơn hàng dạng số
     orderCode: { type: Number },

@@ -55,6 +55,10 @@ const { startDailyRestock, setStockIo } = require('./utils/menuStock');
 setStockIo(io);
 startDailyRestock();
 
+// Hết ngày nhận món: đơn Sẵn sàng không đến lấy → huỷ (không hoàn); đơn Đang làm quầy quên → hoàn 100% + voucher
+const { startOrderDayEnd } = require('./utils/orderDayEnd');
+startOrderDayEnd(io);
+
 // Gói ăn tuần / tháng: mỗi phút tạo đơn ngày ăn, nhắc bữa chưa xếp ngày, đóng gói hết hạn
 const { startMealPlanJobs } = require('./utils/mealPlanJobs');
 startMealPlanJobs(app);
