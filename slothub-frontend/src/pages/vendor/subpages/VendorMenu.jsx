@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../../api/axios';
-import { PlusCircle, Edit2, Trash2, Search, Loader2, Image as ImageIcon, Power, PowerOff, UtensilsCrossed, X, Star, MessageSquare, Flame, UploadCloud, Tag } from 'lucide-react';
+import { PlusCircle, Edit2, Trash2, Search, Loader2, Image as ImageIcon, Power, PowerOff, UtensilsCrossed, X, Star, MessageSquare, Flame, UploadCloud, Tag, Package, RotateCcw } from 'lucide-react';
 
 /** Date/ISO → giá trị cho <input type="datetime-local"> theo giờ máy */
 const toLocalInput = (value) => {
@@ -14,6 +14,16 @@ const toLocalInput = (value) => {
 const localInputToIso = (value) => (value ? new Date(value).toISOString() : null);
 const discountedPrice = (price, pct) => Math.round((Number(price) || 0) * (100 - (Number(pct) || 0)) / 100);
 const formatDateTime = (value) => (value ? new Date(value).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '');
+// Ngưỡng "sắp hết" — khớp LOW_STOCK_THRESHOLD ở backend (utils/menuStock.js)
+const LOW_STOCK = 5;
+const DEFAULT_QUOTA = 100;
+/** Trạng thái số lượng của món: soldOut (về 0, tự ngừng nhận đơn) / low (≤ ngưỡng) / ok */
+const stockState = (item) => {
+  const left = Number(item.countInStock ?? 0);
+  if (left <= 0) return 'soldOut';
+  if (left <= LOW_STOCK) return 'low';
+  return 'ok';
+};
 
 const VendorMenu = () => {
   const [menuItems, setMenuItems] = useState([]);
@@ -25,7 +35,7 @@ const VendorMenu = () => {
   const [editingItem, setEditingItem] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({
-    name: '', price: '', description: '', imageUrl: '', category: 'Cơm', calories: '', isAvailable: true
+    name: '', price: '', description: '', imageUrl: '', category: 'Cơm', calories: '', isAvailable: true, dailyQuota: String(DEFAULT_QUOTA)
   });
   const [reviewsItem, setReviewsItem] = useState(null);
   const [imageFile, setImageFile] = useState(null);
@@ -78,11 +88,13 @@ const VendorMenu = () => {
         fat: item.fat != null ? String(item.fat) : '',
         discountPercent: item.discountPercent ? String(item.discountPercent) : '',
         discountStartAt: toLocalInput(item.discountStartAt),
-        discountEndAt: toLocalInput(item.discountEndAt)
+        discountEndAt: toLocalInput(item.discountEndAt),
+        dailyQuota: String(item.dailyQuota ?? DEFAULT_QUOTA),
+        countInStock: String(item.countInStock ?? 0)
       });
     } else {
       setEditingItem(null);
-      setFormData({ name: '', price: '', description: '', imageUrl: '', category: 'Cơm', calories: '', protein: '', carbs: '', fat: '', isAvailable: true, discountPercent: '', discountStartAt: '', discountEndAt: '' });
+      setFormData({ name: '', price: '', description: '', imageUrl: '', category: 'Cơm', calories: '', protein: '', carbs: '', fat: '', isAvailable: true, discountPercent: '', discountStartAt: '', discountEndAt: '', dailyQuota: String(DEFAULT_QUOTA), countInStock: '' });
     }
     setImageFile(null);
     setImagePreview(item?.imageUrl || null);
@@ -172,6 +184,9 @@ const VendorMenu = () => {
         discountPercent: formData.discountPercent === '' || formData.discountPercent == null ? 0 : Number(formData.discountPercent),
         discountStartAt: localInputToIso(formData.discountStartAt),
         discountEndAt: localInputToIso(formData.discountEndAt),
+        // Số lượng: định mức mỗi ngày; số còn lại hôm nay chỉ gửi khi sửa món (món mới = đủ định mức)
+        dailyQuota: formData.dailyQuota === '' || formData.dailyQuota == null ? undefined : Number(formData.dailyQuota),
+        countInStock: editingItem && formData.countInStock !== '' && formData.countInStock != null ? Number(formData.countInStock) : undefined,
       };
       if (editingItem) {
         await api.put(`/vendor/menu/${editingItem._id}`, payload);
@@ -199,6 +214,18 @@ const VendorMenu = () => {
     }
   };
 
+  // 4b. Nạp lại đủ định mức hôm nay (khi còn nấu được thêm)
+  const refillStock = async (item) => {
+    const quota = Number(item.dailyQuota ?? DEFAULT_QUOTA);
+    try {
+      const res = await api.put(`/vendor/menu/${item._id}`, { countInStock: quota });
+      const saved = res.data?.item || {};
+      setMenuItems(menuItems.map(m => m._id === item._id ? { ...m, countInStock: saved.countInStock ?? quota, stockDay: saved.stockDay } : m));
+    } catch (error) {
+      alert(error.response?.data?.message || 'Lỗi nạp lại số lượng!');
+    }
+  };
+
   // 5. Xóa món
   const handleDelete = async (id, name) => {
     if (!window.confirm(`Bạn có chắc muốn xóa món "${name}" khỏi thực đơn?`)) return;
@@ -223,7 +250,15 @@ const VendorMenu = () => {
           <h2 className="text-2xl font-black flex items-center gap-2">
             <UtensilsCrossed className="text-[#F27124]" /> Quản lý Thực đơn
           </h2>
-          <p className="text-sm portal-muted mt-1">Gian hàng của bạn đang có {menuItems.length} món ăn.</p>
+          <p className="text-sm portal-muted mt-1">
+            Gian hàng của bạn đang có {menuItems.length} món ăn.
+            {menuItems.filter(m => stockState(m) === 'soldOut').length > 0 && (
+              <span className="text-red-400 font-bold"> · {menuItems.filter(m => stockState(m) === 'soldOut').length} món đã hết hôm nay</span>
+            )}
+            {menuItems.filter(m => stockState(m) === 'low').length > 0 && (
+              <span className="text-amber-400 font-bold"> · {menuItems.filter(m => stockState(m) === 'low').length} món sắp hết</span>
+            )}
+          </p>
         </div>
 
         <div className="flex items-center gap-4 w-full md:w-auto">
@@ -251,7 +286,7 @@ const VendorMenu = () => {
             {/* Ảnh món ăn */}
             <div className="h-48 bg-[var(--portal-surface)] relative overflow-hidden">
               {item.imageUrl ? (
-                <img src={item.imageUrl} alt={item.name} className={`w-full h-full object-cover transition-transform duration-500 group-hover:scale-110 ${!item.isAvailable && 'grayscale opacity-50'}`} />
+                <img src={item.imageUrl} alt={item.name} className={`w-full h-full object-cover transition-transform duration-500 group-hover:scale-110 ${(!item.isAvailable || stockState(item) === 'soldOut') && 'grayscale opacity-50'}`} />
               ) : (
                 <div className="flex h-full items-center justify-center text-gray-600"><ImageIcon size={40} /></div>
               )}
@@ -261,8 +296,13 @@ const VendorMenu = () => {
                 className={`absolute top-3 right-3 px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 backdrop-blur-md border shadow-lg transition-all hover:scale-105 ${item.isAvailable ? 'bg-green-500/20 text-green-400 border-green-500/30 hover:bg-green-500/40' : 'bg-red-500/20 text-red-400 border-red-500/30 hover:bg-red-500/40'
                   }`}
               >
-                {item.isAvailable ? <><Power size={14} /> Đang bán</> : <><PowerOff size={14} /> Hết hàng</>}
+                {item.isAvailable ? <><Power size={14} /> Đang bán</> : <><PowerOff size={14} /> Tạm ngừng bán</>}
               </button>
+              {item.isAvailable && stockState(item) === 'soldOut' && (
+                <span className="absolute top-3 left-3 px-3 py-1.5 rounded-lg text-xs font-black bg-red-600 text-white shadow-lg">
+                  Hết món hôm nay
+                </span>
+              )}
             </div>
 
             {/* Thông tin món */}
@@ -312,6 +352,36 @@ const VendorMenu = () => {
                     </span>
                   )}
                 </div>
+                {(() => {
+                  const state = stockState(item);
+                  const left = Number(item.countInStock ?? 0);
+                  const quota = Number(item.dailyQuota ?? DEFAULT_QUOTA);
+                  const pct = quota > 0 ? Math.min(100, Math.round((left / quota) * 100)) : 0;
+                  const color = state === 'soldOut' ? 'text-red-400' : state === 'low' ? 'text-amber-400' : 'text-emerald-400';
+                  const bar = state === 'soldOut' ? 'bg-red-500' : state === 'low' ? 'bg-amber-400' : 'bg-emerald-500';
+                  return (
+                    <div className="mb-3 rounded-xl border border-[var(--portal-border)] bg-[var(--portal-surface)] p-3">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-bold portal-text-secondary whitespace-nowrap"><Package size={13} /> Hôm nay</span>
+                        <span className={`font-black whitespace-nowrap ${color}`}>
+                          {state === 'soldOut' ? 'Hết món' : `Còn ${left}`}<span className="portal-muted font-medium"> / {quota} phần</span>
+                        </span>
+                      </div>
+                      <div className="mt-2 h-1.5 rounded-full bg-[var(--portal-border)] overflow-hidden">
+                        <div className={`h-full rounded-full ${bar}`} style={{ width: `${pct}%` }} />
+                      </div>
+                      {state !== 'ok' && quota > left && (
+                        <button
+                          type="button"
+                          onClick={() => refillStock(item)}
+                          className="mt-2 w-full py-1.5 rounded-lg text-[11px] font-black text-[#F27124] bg-orange-500/10 border border-orange-500/20 hover:bg-orange-500/20 flex items-center justify-center gap-1"
+                        >
+                          <RotateCcw size={12} /> Nạp lại đủ {quota} phần
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
                 {item.reviews?.length > 0 && (
                   <button
                     type="button"
@@ -403,6 +473,28 @@ const VendorMenu = () => {
                     <select value={formData.category} onChange={e => setFormData({ ...formData, category: e.target.value })} className="w-full bg-[var(--portal-input-bg)] border border-[var(--portal-border)] rounded-xl px-4 py-3 text-[var(--portal-text)] focus:border-[#F27124] outline-none transition-colors cursor-pointer">
                       {categories.map(c => <option key={c} value={c}>{c}</option>)}
                     </select>
+                  </div>
+
+                  <div className="space-y-2 md:col-span-2 rounded-xl border border-dashed border-emerald-500/40 p-4">
+                    <label className="text-sm font-bold portal-text-secondary flex items-center gap-1.5">
+                      <Package size={14} className="text-emerald-400" /> Số lượng bán mỗi ngày
+                    </label>
+                    <div className={`grid grid-cols-1 ${editingItem ? 'sm:grid-cols-2' : ''} gap-3`}>
+                      <div className="space-y-1">
+                        <span className="text-xs portal-muted font-medium">Định mức mỗi ngày (phần)</span>
+                        <input type="number" required min="0" max="10000" step="1" value={formData.dailyQuota ?? ''} onChange={e => setFormData({ ...formData, dailyQuota: e.target.value })} className="w-full bg-[var(--portal-input-bg)] border border-[var(--portal-border)] rounded-xl px-4 py-2.5 text-[var(--portal-text)] focus:border-emerald-400 outline-none" placeholder="VD: 50" />
+                      </div>
+                      {editingItem && (
+                        <div className="space-y-1">
+                          <span className="text-xs portal-muted font-medium">Còn lại hôm nay (phần)</span>
+                          <input type="number" required min="0" max="10000" step="1" value={formData.countInStock ?? ''} onChange={e => setFormData({ ...formData, countInStock: e.target.value })} className="w-full bg-[var(--portal-input-bg)] border border-[var(--portal-border)] rounded-xl px-4 py-2.5 text-[var(--portal-text)] focus:border-emerald-400 outline-none" placeholder="VD: 20" />
+                        </div>
+                      )}
+                    </div>
+                    <p className="text-[11px] portal-muted leading-relaxed">
+                      Mỗi đơn trừ số phần còn lại. Về 0 thì món tự hiện "Hết món" và ngừng nhận đơn; đầu mỗi ngày (0:00) hệ thống tự nạp lại đủ định mức.
+                      Bạn được báo khi món còn ≤ {LOW_STOCK} phần và khi hết.
+                    </p>
                   </div>
 
                   <div className="space-y-1.5">

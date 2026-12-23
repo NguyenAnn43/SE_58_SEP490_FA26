@@ -34,7 +34,9 @@ const notificationSchema = new mongoose.Schema({
             // Duyệt / từ chối đơn + hoàn tiền
             'ORDER_APPROVED', 'ORDER_REJECTED', 'REFUND_SUCCESS', 'REFUND_FAILED',
             // Gói ăn tuần / tháng
-            'MEAL_PLAN'
+            'MEAL_PLAN',
+            // Số lượng món: sắp hết / đã bán hết định mức hôm nay
+            'LOW_STOCK', 'SOLD_OUT'
         ],
         default: 'SYSTEM'
     },

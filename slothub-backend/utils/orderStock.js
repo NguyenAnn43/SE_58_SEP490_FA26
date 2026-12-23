@@ -2,6 +2,8 @@ const MenuItem = require('../models/MenuItem');
 const Order = require('../models/Order');
 const { Types } = require('mongoose');
 const { PICKUP_CODE_AFTER_SLOT_MS } = require('./pickupSchedule');
+const { stockAlertKind } = require('./menuStock');
+const { vnDateKey } = require('./mealPlanRules');
 
 class InsufficientStock extends Error {}
 
@@ -25,22 +27,43 @@ async function finishStock(order, sold = false) {
             await MenuItem.updateOne({ _id: id }, { $inc: { countInStock: -qty, totalSold: qty } });
             continue;
         }
-        await MenuItem.updateOne({ _id: id, stockHolds: order._id }, {
-            $pull: { stockHolds: order._id },
-            $inc: sold ? { totalSold: qty } : { countInStock: qty },
-        });
+        if (sold) {
+            await MenuItem.updateOne({ _id: id, stockHolds: order._id }, {
+                $pull: { stockHolds: order._id }, $inc: { totalSold: qty },
+            });
+            continue;
+        }
+        // Trả lại phần đã giữ — chỉ khi đơn thuộc cùng "ngày định mức" với số đang còn.
+        // Đơn hôm qua huỷ sau khi đã nạp lại định mức hôm nay thì không cộng dồn (tránh vượt định mức).
+        const orderDay = vnDateKey(order.createdAt || new Date());
+        await MenuItem.updateOne({ _id: id, stockHolds: order._id }, [{
+            $set: {
+                stockHolds: { $filter: { input: '$stockHolds', cond: { $ne: ['$$this', order._id] } } },
+                countInStock: {
+                    $cond: [{ $eq: [{ $ifNull: ['$stockDay', orderDay] }, orderDay] }, { $add: ['$countInStock', qty] }, '$countInStock'],
+                },
+            },
+        }], { updatePipeline: true });
     }
 }
 
+// Món tụt xuống ngưỡng sắp hết / về 0 được ghi vào hold.stockAlerts;
+// người gọi báo chủ quầy (menuStock.flushStockAlerts) sau khi đơn lưu thành công.
 async function reserveStock(hold, vendor) {
     for (const [id, qty] of quantities(hold.items)) {
-        const result = await MenuItem.updateOne({
+        const after = await MenuItem.findOneAndUpdate({
             _id: id, vendor, isAvailable: { $ne: false },
             countInStock: { $gte: qty },
         }, {
             $inc: { countInStock: -qty }, $push: { stockHolds: hold._id },
-        });
-        if (!result.modifiedCount) throw new InsufficientStock();
+        }, { returnDocument: 'after', projection: { name: 1, vendor: 1, countInStock: 1, dailyQuota: 1 } });
+        if (!after) throw new InsufficientStock();
+        const kind = stockAlertKind(after.countInStock + qty, after.countInStock);
+        if (kind) {
+            if (!hold.stockAlerts) hold.stockAlerts = [];
+            hold.stockAlerts.push({ kind, itemId: String(after._id), name: after.name, vendor: String(after.vendor),
+                remaining: after.countInStock, dailyQuota: after.dailyQuota });
+        }
     }
 }
 

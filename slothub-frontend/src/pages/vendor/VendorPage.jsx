@@ -171,6 +171,12 @@ const VendorPageContent = () => {
           if (toastTimer.current) window.clearTimeout(toastTimer.current);
           toastTimer.current = window.setTimeout(() => setOrderToast(null), 15000);
         }
+      } else if (noti?.type === 'LOW_STOCK' || noti?.type === 'SOLD_OUT') {
+        // Món sắp hết / đã bán hết định mức hôm nay
+        setUnreadCount((c) => c + 1);
+        setOrderToast({ type: 'STOCK', title: noti.title || 'Số lượng món', message: noti.message || '' });
+        if (toastTimer.current) window.clearTimeout(toastTimer.current);
+        toastTimer.current = window.setTimeout(() => setOrderToast(null), 12000);
       } else if (noti?.type === 'PAYOUT_REJECTED') {
         // Admin từ chối lệnh rút → tiền đã hoàn lại ví quầy
         setUnreadCount((c) => c + 1);
@@ -405,7 +411,7 @@ const VendorPageContent = () => {
                 type="button"
                 onClick={() => {
                   setOrderToast(null);
-                  setActiveTab(orderToast.type === 'PAYOUT_CONFIRMED' || orderToast.type === 'PAYOUT_REJECTED' ? 'wallet' : orderToast.type === 'MEAL_PLAN' ? 'mealplans' : 'orders');
+                  setActiveTab(orderToast.type === 'PAYOUT_CONFIRMED' || orderToast.type === 'PAYOUT_REJECTED' ? 'wallet' : orderToast.type === 'MEAL_PLAN' ? 'mealplans' : orderToast.type === 'STOCK' ? 'menu' : 'orders');
                 }}
                 className={`w-full border-t py-2.5 text-sm font-black transition ${
                   orderToast.type === 'PAYOUT_CONFIRMED'
@@ -415,7 +421,7 @@ const VendorPageContent = () => {
                       : 'border-[#F27124]/15 bg-[#F27124]/5 text-[#F27124] hover:bg-[#F27124]/10'
                 }`}
               >
-                {orderToast.type === 'PAYOUT_CONFIRMED' ? 'Xem ví & mã GD →' : orderToast.type === 'PAYOUT_REJECTED' ? 'Xem ví quầy →' : orderToast.type === 'MEAL_PLAN' ? 'Xem lịch gói ăn →' : 'Xem đơn ngay →'}
+                {orderToast.type === 'PAYOUT_CONFIRMED' ? 'Xem ví & mã GD →' : orderToast.type === 'PAYOUT_REJECTED' ? 'Xem ví quầy →' : orderToast.type === 'MEAL_PLAN' ? 'Xem lịch gói ăn →' : orderToast.type === 'STOCK' ? 'Xem thực đơn →' : 'Xem đơn ngay →'}
               </button>
             </div>
           )}

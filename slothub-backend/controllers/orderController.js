@@ -1,6 +1,7 @@
 const { requestPickup } = require('./pickupConfirmation');
 const Order = require('../models/Order');
 const { reserveGroups, finishStock, InsufficientStock } = require('../utils/orderStock');
+const { flushStockAlerts } = require('../utils/menuStock');
 const Transaction = require('../models/Transaction');
 const User = require('../models/User');
 const Cart = require('../models/Cart');
@@ -317,6 +318,7 @@ const createOrderCore = async (req, res, idempotencyKey) => {
             }
 
             await removeProcessedCartItems(cart, processedMenuItemIds);
+            await flushStockAlerts(groupEntries.map((g) => g.hold));
 
             const populatedOrders = await Order.find({ _id: { $in: createdOrders.map((o) => o._id) } })
                 .populate('vendor', 'name')
@@ -373,6 +375,7 @@ const createOrderCore = async (req, res, idempotencyKey) => {
             }
 
             await removeProcessedCartItems(cart, processedMenuItemIds);
+            await flushStockAlerts(groupEntries.map((g) => g.hold));
 
             const populatedOrders = await Order.find({ _id: { $in: createdOrders.map((o) => o._id) } })
                 .populate('vendor', 'name')
@@ -423,6 +426,7 @@ const createOrderCore = async (req, res, idempotencyKey) => {
             }
 
             await removeProcessedCartItems(cart, processedMenuItemIds);
+            await flushStockAlerts(groupEntries.map((g) => g.hold));
 
             const populatedOrders = await Order.find({ _id: { $in: createdOrders.map((o) => o._id) } })
                 .populate('vendor', 'name')

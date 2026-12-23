@@ -210,4 +210,39 @@ const notifyVendorMealPlan = async (req, sub, { title, message, orderId = null }
     }
 };
 
-module.exports = { notifyVendorNewOrder, notifyVendorNewReview, buildNewOrderSpeakText, notifyVendorPayoutConfirmed, notifyVendorPayoutRejected, notifyVendorMealPlan };
+/**
+ * Món sắp hết (≤ ngưỡng) / đã bán hết định mức hôm nay → báo chủ quầy.
+ * alerts: [{ kind: 'LOW_STOCK' | 'SOLD_OUT', name, vendor, remaining, dailyQuota, itemId }]
+ * io có thể null (test / job không có socket) → chỉ lưu thông báo.
+ */
+const notifyVendorStock = async (io, alerts = []) => {
+    const owners = new Map();
+    for (const a of alerts) {
+        try {
+            if (!owners.has(a.vendor)) owners.set(a.vendor, await Vendor.findById(a.vendor).select('owner name'));
+            const vendor = owners.get(a.vendor);
+            if (!vendor?.owner) continue;
+            const soldOut = a.kind === 'SOLD_OUT';
+            const noti = await Notification.create({
+                audience: 'vendor',
+                recipientId: vendor.owner,
+                title: `${soldOut ? 'Hết món' : 'Sắp hết món'} · ${a.name}`,
+                message: soldOut
+                    ? `"${a.name}" đã bán hết${a.dailyQuota ? ` ${a.dailyQuota} phần` : ''} hôm nay — món tự ngừng nhận đơn. Vào Quản lý thực đơn để nạp thêm, hoặc chờ hệ thống tự nạp lại đầu ngày mai.`
+                    : `"${a.name}" chỉ còn ${a.remaining} phần hôm nay. Nạp thêm trong Quản lý thực đơn nếu còn nấu được.`,
+                type: a.kind,
+                actionLink: 'menu',
+                isRead: false,
+            });
+            if (io) {
+                const payload = { ...(typeof noti.toObject === 'function' ? noti.toObject() : noti),
+                    menuItemId: a.itemId, remaining: a.remaining };
+                io.to(`user_${String(vendor.owner)}`).emit(`vendor_notification_${String(vendor.owner)}`, payload);
+            }
+        } catch (err) {
+            console.error('[notifyVendorStock]', err.message);
+        }
+    }
+};
+
+module.exports = { notifyVendorNewOrder, notifyVendorNewReview, buildNewOrderSpeakText, notifyVendorPayoutConfirmed, notifyVendorPayoutRejected, notifyVendorMealPlan, notifyVendorStock };
