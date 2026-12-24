@@ -34,16 +34,18 @@ test('quét mã → popup xác nhận → bấm xác nhận mới giao món', as
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
-test('gửi email lỗi → vẫn báo đã giao, kèm cảnh báo email', async () => {
+test('xác nhận giao → báo đã giao ngay, email chỉ ghi chú là đang gửi', async () => {
   api.post
     .mockResolvedValueOnce({ data: { needConfirm: true, order } })
-    .mockResolvedValueOnce({ data: { message: 'Đã giao món thành công, nhưng chưa gửi được email xác nhận cho sinh viên.', alreadyCompleted: false, emailSent: false, order: { ...order, status: 'Completed' } } });
+    .mockResolvedValueOnce({ data: { message: 'Đã giao món thành công.', alreadyCompleted: false, emailQueued: true, emailTo: 'ng***@gmail.com', order: { ...order, status: 'Completed' } } });
   render(<VendorQrPickup onOrdersRefresh={jest.fn()} />);
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '1234' } });
   fireEvent.click(screen.getByText('Kiểm tra'));
   await screen.findByRole('dialog');
   fireEvent.click(screen.getByRole('button', { name: 'Xác nhận giao món' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Email xác nhận chưa gửi được');
+  expect(await screen.findByText('Đã giao món thành công.')).toBeInTheDocument();
+  expect(screen.getByText('Email xác nhận đang được gửi tới ng***@gmail.com.')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
 test('bấm Huỷ trong popup → không giao món', async () => {

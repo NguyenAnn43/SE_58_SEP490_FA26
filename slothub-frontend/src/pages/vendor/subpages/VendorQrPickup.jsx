@@ -326,9 +326,9 @@ const VendorQrPickup = ({ onOrdersRefresh }) => {
             <p className={`font-black ${lastResult.alreadyCompleted ? 'text-amber-400' : 'text-green-400'}`}>
               {lastResult.message}
             </p>
-            {lastResult.emailSent === false && (
-              <p role="alert" className="mt-2 text-xs font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
-                Email xác nhận chưa gửi được tới sinh viên — hệ thống đã ghi lại lỗi để quản trị viên kiểm tra. Món vẫn được tính là đã giao.
+            {lastResult.emailQueued && lastResult.emailTo && (
+              <p className="mt-1 text-xs portal-muted">
+                Email xác nhận đang được gửi tới {lastResult.emailTo}.
               </p>
             )}
             <p className="font-bold mt-2 flex items-center gap-2">
