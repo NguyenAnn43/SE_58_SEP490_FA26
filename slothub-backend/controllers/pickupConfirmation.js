@@ -23,7 +23,7 @@ async function previewPickup(res, order, method) {
     });
 }
 
-/** Bước 2: quầy bấm "Xác nhận giao món" → hoàn thành đơn, báo + gửi email cho sinh viên */
+/** Bước 2: quầy bấm "Xác nhận giao món" → hoàn thành đơn, báo sinh viên; email gửi nền (không chặn kết quả) */
 async function completePickup(req, res, order, vendor, method) {
     // Chiếm đơn nguyên tử: 2 lần bấm / job hết ngày chạy cùng lúc thì chỉ 1 bên thắng
     const before = await Order.findOneAndUpdate(
@@ -66,22 +66,21 @@ async function completePickup(req, res, order, vendor, method) {
     });
 
     const done = await populatedOrder(order._id);
-    // Gửi email "Đã giao món thành công" ngay khi quầy xác nhận — chờ gửi xong để quầy biết kết quả.
-    // Đơn đã hoàn thành ở trên: lỗi mail chỉ báo cho quầy + ghi AuditLog, không làm hỏng việc giao món.
+    // Email "Đã giao món thành công" gửi NỀN — không chờ: quầy thấy "đã giao" ngay khi đơn hoàn thành,
+    // dù Brevo chậm / lỗi. Kết quả gửi (thành công hay lỗi) vẫn được ghi vào AuditLog trong deliverEmail.
     const student = await User.findById(before.user).select('name email');
-    const mail = student?.email
-        ? await deliverEmail(
+    if (student?.email) {
+        deliverEmail(
             () => sendPickupCompletedEmail({ user: student, order: done, vendorName: vendor.name, method, completedAt: now }),
             { kind: 'PICKUP_COMPLETED', to: student.email, orderId: order._id, actor: req.user.id, actorRole: req.user.role })
-        : { ok: false, error: 'Tài khoản sinh viên chưa có email' };
+            .catch((err) => console.error('[PickupCompletedEmail]', String(order._id), err.message));
+    }
 
     return res.status(200).json({
         success: true, alreadyCompleted: false,
-        emailSent: mail.ok,
+        emailQueued: Boolean(student?.email),
         emailTo: student?.email ? maskEmail(student.email) : '',
-        message: mail.ok
-            ? `Đã giao món thành công. Đã gửi email xác nhận tới ${maskEmail(student.email)}.`
-            : 'Đã giao món thành công, nhưng chưa gửi được email xác nhận cho sinh viên.',
+        message: 'Đã giao món thành công.',
         order: done,
     });
 }

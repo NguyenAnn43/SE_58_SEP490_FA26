@@ -229,11 +229,10 @@ describe('Cập nhật trạng thái & nhận món (UC-22 / UC-41)', () => {
     expect([res.statusCode, res.body.needConfirm, res.body.method]).toEqual([200, true, 'QR']);
     const done = await confirmPickup(ctx, { qrData: `SLOTHUB:${order._id}` });
     expect([done.statusCode, done.body.order.status]).toEqual([200, 'Completed']);
-    expect(done.body.emailSent).toBe(true);
-    expect(done.body.message).toContain('Đã gửi email xác nhận');
+    expect([done.body.emailQueued, done.body.message]).toEqual([true, 'Đã giao món thành công.']);
     const [mail] = await doneMails(order);
     expect(mail.email).toBe(ctx.sv.email);
-    const log = await AuditLog.findOne({ action: 'EMAIL_SENT', entityId: order._id });
+    const log = await emailLog('EMAIL_SENT', order);
     expect(log.metadata).toMatchObject({ kind: 'PICKUP_COMPLETED', attempts: 1 });
     expect(mail.subject).toContain('Đã giao món thành công');
     expect(mail.html).toContain(ctx.vendor.name);
@@ -378,6 +377,16 @@ const sendEmail = require('../../utils/sendEmail');
 
 const confirmPickup = (ctx, body) => call(orders.verifyVendorPickup, { user: ctx.owner, body: { ...body, confirm: true } });
 /** Email "đã giao món" gửi nền sau khi trả kết quả cho quầy → chờ tối đa ~1s */
+// Email "Đã giao món" gửi nền → chờ AuditLog ghi kết quả gửi
+const emailLog = async (action, order) => {
+  for (let i = 0; i < 100; i += 1) {
+    const log = await AuditLog.findOne({ action, entityId: order._id, 'metadata.kind': 'PICKUP_COMPLETED' });
+    if (log) return log;
+    await new Promise(r => setTimeout(r, 20));
+  }
+  return null;
+};
+
 const doneMails = async (order, wait = true) => {
   const find = () => sendEmail.mock.calls.map(([m]) => m)
     .filter(m => m.subject?.includes('Đã giao món thành công') && m.subject.includes(String(order._id).slice(-6).toUpperCase()));
@@ -449,38 +458,38 @@ test('PICK-11 Đơn bị huỷ trong lúc popup đang mở → bấm xác nhận
   expect(await doneMails(order, false)).toHaveLength(0);
 });
 
-test('PICK-12 Gửi email lỗi 2 lần vẫn giao món thành công, báo quầy + ghi lý do vào AuditLog', async () => {
+test('PICK-12 Gửi email lỗi vẫn giao món thành công ngay, ghi lý do vào AuditLog', async () => {
   const ctx = await setup();
   const order = await readyOrder(ctx);
   const id = String(order._id);
   const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
   sendEmail.mockImplementation(async (m) => { if (/Đã giao món/.test(m.subject)) throw new Error('Brevo trả lỗi 401: Key not found'); });
-  const res = await confirmPickup(ctx, { qrData: id }).finally(() => sendEmail.mockImplementation(async () => ({})));
-  spy.mockRestore();
-  expect([res.statusCode, res.body.alreadyCompleted, res.body.emailSent]).toEqual([200, false, false]);
-  expect(res.body.message).toContain('chưa gửi được email');
+  const res = await confirmPickup(ctx, { qrData: id });
+  expect([res.statusCode, res.body.alreadyCompleted, res.body.message]).toEqual([200, false, 'Đã giao món thành công.']);
   expect((await Order.findById(id)).status).toBe('Completed');
-  const log = await AuditLog.findOne({ action: 'EMAIL_FAILED', entityId: order._id });
+  const log = await emailLog('EMAIL_FAILED', order);
+  sendEmail.mockImplementation(async () => ({}));
+  spy.mockRestore();
   expect(log.metadata).toMatchObject({ kind: 'PICKUP_COMPLETED', attempts: 1, error: 'Brevo trả lỗi 401: Key not found' }); // sai khoá → không thử lại
   expect(log.metadata.to).toMatch(/^.{2}\*\*\*@/);
 });
 
-test('PICK-16 Gửi email bị treo (SMTP bị chặn) → quầy vẫn nhận kết quả nhanh, ghi lỗi quá thời gian', async () => {
+test('PICK-16 Gửi email bị treo (Brevo/SMTP không phản hồi) → quầy nhận "đã giao" ngay, không chờ email', async () => {
   const ctx = await setup();
   const order = await readyOrder(ctx);
-  process.env.EMAIL_SEND_TIMEOUT_MS = '300';
+  process.env.EMAIL_SEND_TIMEOUT_MS = '600';
   const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
   sendEmail.mockImplementation((m) => (/Đã giao món/.test(m.subject) ? new Promise(() => {}) : Promise.resolve({})));
   const started = Date.now();
-  const res = await confirmPickup(ctx, { qrData: String(order._id) }).finally(() => {
-    sendEmail.mockImplementation(async () => ({}));
-    delete process.env.EMAIL_SEND_TIMEOUT_MS;
-  });
-  spy.mockRestore();
-  expect(Date.now() - started).toBeLessThan(3000);
-  expect([res.statusCode, res.body.emailSent]).toEqual([200, false]);
+  const res = await confirmPickup(ctx, { qrData: String(order._id) });
+  expect(Date.now() - started).toBeLessThan(500); // không chờ hết 600ms của email
+  expect([res.statusCode, res.body.emailQueued, res.body.message]).toEqual([200, true, 'Đã giao món thành công.']);
   expect((await Order.findById(order._id)).status).toBe('Completed');
-  const log = await AuditLog.findOne({ action: 'EMAIL_FAILED', entityId: order._id, 'metadata.kind': 'PICKUP_COMPLETED' });
+  expect(await AuditLog.exists({ entityId: order._id, 'metadata.kind': 'PICKUP_COMPLETED' })).toBeNull(); // email vẫn đang gửi
+  const log = await emailLog('EMAIL_FAILED', order);
+  sendEmail.mockImplementation(async () => ({}));
+  delete process.env.EMAIL_SEND_TIMEOUT_MS;
+  spy.mockRestore();
   expect(log.metadata).toMatchObject({ attempts: 1, error: expect.stringContaining('không xong') });
 });
 
@@ -490,10 +499,11 @@ test('PICK-15 Lỗi gửi lần 1 → tự thử lại, sinh viên vẫn nhận 
   let failed = false;
   sendEmail.mockImplementation(async (m) => { if (/Đã giao món/.test(m.subject) && !failed) { failed = true; throw new Error('Brevo trả lỗi 502'); } });
   const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
-  const res = await confirmPickup(ctx, { qrData: String(order._id) }).finally(() => sendEmail.mockImplementation(async () => ({})));
+  const res = await confirmPickup(ctx, { qrData: String(order._id) });
+  expect(res.body.emailQueued).toBe(true);
+  const log = await emailLog('EMAIL_SENT', order);
+  sendEmail.mockImplementation(async () => ({}));
   spy.mockRestore();
-  expect(res.body.emailSent).toBe(true);
-  const log = await AuditLog.findOne({ action: 'EMAIL_SENT', entityId: order._id, 'metadata.kind': 'PICKUP_COMPLETED' });
   expect(log.metadata.attempts).toBe(2);
 });
 
